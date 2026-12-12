@@ -1,0 +1,66 @@
+# --- secrets (never commit) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+**/gcp-sa*.json
+**/service-account*.json
+**/*m-lab-data-migration*.json
+**/local.settings.jso
+
+# --- python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+.ipynb_checkpoints/
+
+# --- dbt ---
+dbt/target/
+dbt/dbt_packages/
+dbt/logs/
+dbt/profiles.yml
+logs/
+
+# --- terraform ---
+infra/terraform/.terraform/
+*.tfvars
+!*.tfvars.example
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+.terraform.lock.hcl.bak
+override.tf
+override.tf.json
+
+
+# --- databricks ---
+databricks/.databricks/
+.databricks/
+
+# --- data (lives in ADLS, not Git) ---
+data/
+*.parquet
+*.csv.gz
+*.zip
+!dbt/seeds/*.csv
+
+# --- Azure DevOps ---
+__azurite_db*.json
+__blobstorage__/
+__queuestorage__/
+
+# --- OS / editors ---
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/

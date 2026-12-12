@@ -1,0 +1,32 @@
+# Progress
+
+## Status
+
+| Week | Dates | Theme | Status |
+|---|---|---|---|
+| 0 | Dec 11–13 | Accounts and access | 🟨 In progress |
+| 1 | Dec 14–20 | Azure foundation + ingestion | ⬜ |
+| 2 | Dec 21–27 | Databricks + bronze | ⬜ |
+| 3 | Dec 28 – Jan 3 | dbt core models (MVP) | ⬜ |
+| 4 | Jan 4–10 | Ookla + broadband map | ⬜ |
+| 5 | Jan 11–17 | Marts, findings, orchestration | ⬜ |
+| 6 | Jan 18–24 | CI/CD, docs, polish | ⬜ |
+
+Legend: ⬜ not started · 🟨 in progress · ✅ done · ⛔ blocked
+
+**Key dates to watch**
+- Azure $200 credit expires: ~30 days after sign-up → write the date here: ________
+- Databricks trial (14 free DBU days) ends: ________
+- Email send for M-Lab service account: 12th Dec, 2026
+- M-Lab service account approved: ________
+
+## Blockers
+
+*(none yet)*
+
+## Session log
+
+Newest first. One line per session: date · what changed · what's next.
+
+- 2026-12-11 · Joined M-Lab Discuss (second Google account → `authuser=1`); queries now run as `measurement-lab`. Learned `ndt7_union` requires a `date` partition filter; docs updated · Next: run the Canada test query with `date`, save the schema, record bytes processed, create service account + email M-Lab
+- 2026-12-10 · Plan, data sources, CLAUDE.md and README skeleton written · Next: Week 0 tasks (M-Lab Discuss, first query, service-account email, GitHub repo)

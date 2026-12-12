@@ -1,0 +1,480 @@
+# Canada Network Pulse: Project Plan
+
+> **Owner:** Subash Rokka
+> **Plan written:** Dec 10, 2026
+> **Build window:** Dec 14, 2026 → Jan 24, 2027 (6 weeks, about 10–12 h/week)
+> **MVP checkpoint:** Jan 3, 2027 (end of Week 3)
+> **Stack:**
+> - Azure: Functions, ADLS Gen2, Key Vault, Data Factory
+> - Azure Databricks: Unity Catalog, Auto Loader, Jobs, SQL warehouse, H3
+> - dbt Core with dbt-databricks
+> - Terraform, GitHub Actions, Power BI Desktop
+>
+> **Companion files:**
+> - `docs/DATA_SOURCES.md`: URLs, access steps and quirks
+> - `docs/PROGRESS.md`: status and session log
+> - `CLAUDE.md`: working rules for Claude Code
+
+---
+
+## 1. What this project is
+
+A lakehouse on Azure that measures how Canadian internet and mobile networks really perform. It compares measured speeds with what the official coverage maps claim, and with where licensed radio sites are deployed.
+
+It combines five public sources:
+- crowdsourced speed tests: M-Lab (daily, one row per test) and Ookla (quarterly tiles)
+- ISED's licensed radio sites (monthly)
+- the National Broadband Data coverage map (yearly)
+- Statistics Canada census geography
+
+### The four questions the analysis answers
+
+1. **Claimed vs measured.** Where does the National Broadband Data say 50/10 Mbps is available while measured median speeds fall short? Break it down by province, census subdivision (CSD), and rural vs urban.
+2. **Peak-hour quality indicators (KQIs) by ISP.** Compare evening and off-peak throughput, latency and loss, by operator and province. This mirrors the Huawei CEM KQI work.
+3. **Spectrum deployment vs experience.** Does the density of mid-band (3500/3800 MHz) sites track mobile speeds by region?
+4. **Rural–urban gap trend.** How does the gap change quarter over quarter?
+
+### Why this project (career fit)
+
+- **Closes resume gaps:**
+  - a public, deep dbt project
+  - Databricks beyond the certificate: Unity Catalog, Auto Loader, Jobs, H3
+  - Azure engineering habits: Functions, Key Vault, managed identity, Data Factory, Terraform
+  - CI/CD
+  - layered data quality
+- **Continues the story:** Huawei CEM (KQIs for Ncell, 24M subscribers) → Telus 5G capacity analytics → this project on open Canadian data.
+- **Target roles:**
+  - telecom / network performance analyst
+  - analytics engineer
+  - data engineer at Azure + Databricks shops (banks, consultancies, telecoms)
+- **Honest framing:** this is portfolio work, not production. Every number in the README or resume comes from real query output.
+
+### What it is NOT
+
+- Not a streaming project. F1 Insights already covers Kafka and real-time work.
+- Not ML-first. There is only an optional baseline at the end, if there is time.
+- Not a tour of every Azure service. Each tool has a reason to be there (see ADRs in `docs/decisions/`).
+
+---
+
+## 2. Architecture
+
+```mermaid
+flowchart LR
+  subgraph SRC[Sources]
+    A[M-Lab NDT<br/>BigQuery · daily]
+    B[ISED site data<br/>ZIP · monthly]
+    C[Ookla tiles<br/>Parquet · quarterly]
+    D[National Broadband Data<br/>CSV · yearly]
+    E[StatCan census geo<br/>one-off]
+  end
+  subgraph AZ[Azure]
+    F[Azure Functions<br/>Python extractors]
+    G[Data Factory<br/>HTTP copy]
+    H[(ADLS Gen2<br/>landing)]
+    K[Key Vault]
+  end
+  subgraph DBX[Azure Databricks · Unity Catalog]
+    I[Bronze<br/>Auto Loader]
+    J[dbt<br/>staging → intermediate → marts]
+    L[SQL warehouse]
+  end
+  A --> F
+  B --> F
+  D --> F
+  E --> F
+  C --> G
+  F --> H
+  G --> H
+  K -. secrets .-> F
+  H --> I --> J --> L --> M[Power BI · findings]
+```
+
+**Cross-cutting pieces:**
+- Databricks Jobs: orchestration, deployed with an Asset Bundle
+- dbt tests and source freshness
+- GitHub Actions: CI and deploy
+- Terraform: all Azure resources
+
+| Layer | Where | Written by | Contents |
+|---|---|---|---|
+| Landing | ADLS `landing/` container | Functions, ADF, CLI backfill | Raw files exactly as received, plus run metadata |
+| Bronze | UC schema `bronze` | Auto Loader (Python, `availableNow`) | One Delta table per source file type. Raw columns + `_source_file`, `_ingested_at`, `_rescued_data` |
+| Silver | UC schemas `staging`, `intermediate` | dbt | Typed, renamed, deduplicated, geocoded, operator-resolved |
+| Gold | UC schemas `marts`, `snapshots` | dbt | Dimensions, facts and analysis marts with enforced contracts |
+
+**Unity Catalog names:**
+- catalogs: `cnp_dev` (development and the daily job) and `cnp_ci` (throwaway schemas for CI)
+- schemas: `bronze`, `staging`, `intermediate`, `marts`, `snapshots`, `seeds`
+
+---
+
+## 3. Data sources (summary; full details in `DATA_SOURCES.md`)
+
+| # | Source | Access | Refresh | Load pattern | Role in model |
+|---|---|---|---|---|---|
+| 1 | **M-Lab NDT** (`measurement-lab.ndt.ndt7_union`) | BigQuery. M-Lab pays for queries once you join M-Lab Discuss | Daily | Python → Parquet → ADLS. 3-day re-pull for late rows | `fct_speed_test` (one row per test) |
+| 2 | **ISED Spectrum Licence Site Data** (`Site_Data_Extract_FX.zip`) | Public HTTPS download | Monthly | Download, checksum, skip if unchanged | `snp_ised_sites` → `dim_site`, `fct_site_monthly` |
+| 3 | **Ookla open data** (fixed and mobile tiles) | Public S3 over HTTPS, no account | Quarterly | ADF HTTP copy, one file per type per quarter | `fct_tile_performance_quarterly` |
+| 4 | **National Broadband Data** (ISED, open.canada.ca) | Public download | About yearly | One-off load, re-check yearly | `fct_coverage_hex` (claimed coverage) |
+| 5 | **StatCan 2021 Census** (CSD boundaries and population) | Public download | Static | One-off | `dim_geography` |
+| 6 | *Stretch:* OpenCelliD (MCC 302) | Free API key, 1 download/day | Daily | Only if ahead of schedule | Crowdsourced cell IDs vs licensed sites |
+
+---
+
+## 4. Data model
+
+### 4.1 The hard parts (these become your interview stories)
+
+1. **Four grains in one model:** per-test (daily), per-site (monthly snapshot), per-tile (quarterly) and per-hexagon (yearly). Each fact stays at its own grain, marts join at a shared grain (CSD × period), and nothing is double-counted.
+2. **Geography conformance:** the sources mix points (tests, sites), Ookla's ~610 m square tiles and ISED's ~25 km² hexagons. The approach:
+   - polyfill each CSD polygon to H3 cells (resolution 7) with Databricks `h3_polyfillash3`
+   - map each point or centroid to an H3 cell with `h3_longlatash3`
+   - look up the CSD for that cell
+   - Edge cases: tiny CSDs that get no cell (needs a fallback rule), and the coast.
+3. **Operator entity resolution with SCD2 history:**
+   - M-Lab gives ASNs and AS names, ISED gives licensee legal names, and OpenCelliD gives MNCs.
+   - All of them map to one `dim_operator` with parent-company history (Shaw → Rogers, Freedom → Vidéotron, both 2023).
+4. **Time zones:** tests are stored in UTC, but "peak hour" means local time. Canada has six time zones. Newfoundland is offset by half an hour, and most of Saskatchewan doesn't change for daylight saving. Map province → IANA zone, and unit-test the conversion.
+5. **An unstable upstream:** M-Lab views have changed and broken queries before (July 2025). Use source freshness checks, contracts on staging, and fail-loud schema checks.
+6. **Crowdsourced bias:** tests over-represent people having problems. Use minimum sample-size thresholds, device weighting for Ookla, and state the caveat in the findings.
+7. **Location precision:** M-Lab locations come from IP geolocation, accurate to about city level. Analyse M-Lab at CSD level, never at fine H3.
+
+### 4.2 Seeds (curated by you, in Git)
+
+| Seed | Purpose |
+|---|---|
+| `operator_history.csv` | operator → parent company, `valid_from`, `valid_to` (source for `dim_operator` SCD2) |
+| `operator_asn_map.csv` | ASN → operator (start with the 15–20 biggest Canadian ASNs; test the unmapped share) |
+| `operator_licensee_map.csv` | ISED licensee name pattern → operator |
+| `frequency_bands.csv` | band name, low/high MHz, typical use (e.g. 600, 700, 3500, 3800 MHz) |
+| `province_timezones.csv` | province code → IANA time zone |
+
+### 4.3 Dimensions
+
+| Model | Grain | Built from | Notes |
+|---|---|---|---|
+| `dim_date` | 1 row per day | `dbt_utils.date_spine` | |
+| `dim_time_band` | 1 row per local hour (0–23) | seed or inline | `is_peak` = 19:00–22:59 local (document the choice in an ADR) |
+| `dim_geography` | 1 row per 2021 CSD | StatCan boundaries + population | Province, census division, population, density, rural/urban flag, time zone |
+| `dim_operator` | 1 row per operator version (SCD2) | `operator_history` seed | `valid_from`, `valid_to`, `is_current` |
+| `dim_site` | 1 row per site version (SCD2) | snapshot `snp_ised_sites` | Licensee → operator, band, structure type, lat/long, H3, CSD |
+| `dim_frequency_band` | 1 row per band | seed | |
+
+### 4.4 Facts
+
+| Model | Grain | Materialization | Key details |
+|---|---|---|---|
+| `fct_speed_test` | 1 row per M-Lab test | incremental `merge`, `unique_key=test_id`, 3-day lookback on `test_date` | Throughput, min RTT, loss. FKs: date, local hour, CSD, operator (as of test date) |
+| `fct_network_quality_daily` | date × CSD × operator × time band | incremental `merge` | p50/p90 throughput, p50 RTT, mean loss, test count, `is_low_sample` flag |
+| `fct_tile_performance_quarterly` | quarter × tile × type (fixed/mobile) | incremental `replace_where` on quarter | Device-weighted download, upload, latency. Tile → H3 → CSD |
+| `fct_site_monthly` | month × site | incremental (one partition per extract month) | Site counts by operator and band over time |
+| `fct_coverage_hex` | hexagon × speed marker | table | Claimed availability (5/1 … 50/10) |
+
+### 4.5 Analysis marts (with enforced contracts)
+
+| Mart | Grain | Answers |
+|---|---|---|
+| `mart_isp_peak_hour_kqi` | province × operator × month × peak flag | Q2 |
+| `mart_claimed_vs_measured` | CSD × quarter | Q1 |
+| `mart_midband_density_vs_speed` | CSD × quarter | Q3 |
+| `mart_rural_urban_gap` | province × quarter × rural flag | Q4 |
+
+### 4.6 Snapshot
+
+`snapshots/snp_ised_sites.yml` uses YAML snapshot config (dbt 1.9+) with `strategy: check`.
+- **Unique key:** set it only after profiling the extract in Week 1. Expect a composite key; finding it is part of the story.
+- **`check_cols`:** licensee, frequencies, bandwidth, structure type, coordinates.
+
+### 4.7 Test plan
+
+| Type | Examples |
+|---|---|
+| Generic | `unique` + `not_null` on every primary key; `relationships` on every fact FK; `accepted_values` on time band, tile type, speed markers |
+| dbt-expectations | Throughput between 0 and 10,000 Mbps; RTT > 0; latitude/longitude inside Canada's bounding box; row count of each daily partition within an expected range |
+| Singular (`tests/`) | No missing days in `fct_speed_test` after the backfill start; share of unmapped ASNs under 5% (`warn`) and under 15% (`error`); month-over-month site count change of no more than ±10% (catches a broken extract); every CSD has ≥1 H3 cell or a fallback |
+| Source freshness | M-Lab: warn at 48 h, error at 96 h. ISED: warn at 40 days |
+| Unit tests (dbt 1.8+) | UTC → local peak-hour logic, including Newfoundland and Saskatchewan; ASN → operator resolution at a date before and after an ownership change |
+| Contracts | All `mart_*` models plus `fct_speed_test` |
+| Python | `pytest` for each extractor (mocked HTTP and BigQuery), idempotency test, partition path test |
+
+---
+
+## 5. Repo layout
+
+```
+Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada-network-pulse
+├── README.md                           # public front page (architecture, findings, how to run)
+├── CLAUDE.md                           # working rules for Claude Code
+├── .gitignore  .env.example  .sqlfluff  .pre-commit-config.yaml  pyproject.toml  Makefile
+├── docs/
+│   ├── PROJECT_PLAN.md                 # this file
+│   ├── DATA_SOURCES.md
+│   ├── PROGRESS.md                     # status + session log
+│   ├── FINDINGS.md                     # Week 5: the four answers, with numbers
+│   ├── INTERVIEW_NOTES.md              # STAR stories as they happen
+│   ├── decisions/                      # ADRs: 0001-azure-databricks-dbt.md, ...
+│   └── img/                            # architecture, lineage, dashboard screenshots
+├── infra/terraform/
+│   ├── providers.tf  main.tf  variables.tf  outputs.tf  dev.tfvars
+│   └── modules/  storage/  keyvault/  function_app/  databricks_workspace/  unity_catalog/  data_factory/
+├── ingestion/
+│   ├── src/cnp_ingest/
+│   │   ├── cli.py                      # backfills run locally: python -m cnp_ingest.cli mlab --start ... --end ...
+│   │   ├── config.py  logging.py  adls.py   # shared writer: Parquet + run metadata + manifest
+│   │   ├── sources/  mlab.py  ised.py  statcan.py  broadband.py  (opencellid.py)
+│   │   └── sql/mlab_ndt7_canada.sql
+│   ├── function_app/                   # Azure Functions (Python v2 model): timer triggers call the same package
+│   │   ├── function_app.py  host.json  requirements.txt  local.settings.example.json
+│   ├── adf/                            # Ookla HTTP-copy pipeline JSON (if not in Terraform)
+│   └── tests/
+├── databricks/
+│   ├── databricks.yml                  # Asset Bundle: targets dev/ci
+│   ├── resources/  jobs.yml
+│   └── src/bronze/  autoloader_mlab.py  autoloader_ised.py  autoloader_ookla.py  autoloader_static.py
+├── dbt/
+│   ├── dbt_project.yml  packages.yml  profiles.example.yml  selectors.yml
+│   ├── models/
+│   │   ├── staging/      mlab/  ised/  ookla/  nbd/  statcan/      # _<src>__sources.yml, stg_<src>__<entity>.sql
+│   │   ├── intermediate/ geo/  operators/  network/                 # int_geo__csd_h3, int_mlab__tests_geocoded, ...
+│   │   └── marts/        core/  network_quality/  coverage/         # dim_*, fct_*, mart_*
+│   ├── snapshots/  snp_ised_sites.yml
+│   ├── seeds/      operator_history.csv  operator_asn_map.csv  operator_licensee_map.csv  frequency_bands.csv  province_timezones.csv
+│   ├── macros/     generate_schema_name.sql  h3_helpers.sql
+│   ├── tests/      singular tests
+│   └── analyses/
+├── analysis/                           # notebooks / SQL behind FINDINGS.md
+├── reports/                            # Power BI .pbix + exported PNGs
+└── .github/workflows/  ci.yml  deploy.yml  terraform-plan.yml
+```
+
+---
+
+## 6. Timeline
+
+| Week | Dates | Theme | Hours | Milestone |
+|---|---|---|---|---|
+| 0 | Fri Dec 11 – Sun Dec 13 | Accounts and access | 3–4 | M-Lab access confirmed, repo on GitHub |
+| 1 | Mon Dec 14 – Sun Dec 20 | Azure foundation + ingestion | 10–12 | 12 months of data in ADLS |
+| 2 | Mon Dec 21 – Sun Dec 27 | Databricks + bronze *(holiday week, lighter)* | 6–8 | Bronze loads incrementally |
+| 3 | Mon Dec 28 – Sun Jan 3 | dbt core models | 10–12 | **MVP: start linking in applications** |
+| 4 | Mon Jan 4 – Sun Jan 10 | Ookla + broadband map | 10–12 | All sources modelled |
+| 5 | Mon Jan 11 – Sun Jan 17 | Marts, findings, orchestration | 10–12 | Findings written; daily job unattended |
+| 6 | Mon Jan 18 – Sun Jan 24 | CI/CD, docs, polish | 10 | **Portfolio-ready** |
+
+**Buffer rule:** if a week slips, cut from the end of the stretch list (§9) first, never from tests or docs.
+
+---
+
+## 7. Weekly action plans
+
+### Week 0: Accounts and access (Dec 11–13)
+**Goal:** remove every blocker that depends on other people before building starts.
+
+- [x] Join the **M-Lab Discuss** Google group with your Google account. *(done Dec 10; it's the second signed-in Google account, so use `&authuser=1` in console URLs)*
+- [x] In the BigQuery console, select project `measurement-lab` and run a test query on `ndt.ndt7_union`. Filter the `date` partition column to one day and `client.Geo.CountryCode = 'CA'`. Save the schema (column list) to `docs/img/mlab_schema.png` or a text file. *(done Dec 12; schema in `docs/mlab_schema.csv`; compared with `ndt.ndt7` and switched to it, see `DATA_SOURCES.md`)*
+- [ ] Create a small GCP project and a service account. **Email support@measurementlab.net** asking them to add the service account to M-Lab Discuss. Do this now; it's manual and may take days.
+- [ ] In this folder (`Analytics_Using_AI\canada-network-pulse`), run `git init`, create a public GitHub repo `canada-network-pulse`, and push the docs.
+- [ ] Check local tools: Python 3.11+, Git, Azure CLI, Terraform, Databricks CLI, Azure Functions Core Tools, `dbt-databricks`, `pre-commit`.
+- [ ] **Don't create the Azure account yet.** The 30-day credit clock starts at sign-up, so do it on Monday.
+
+**Done when:** a Canada test query returns rows, the M-Lab service-account email is sent, and the repo is live.
+
+### Week 1: Azure foundation + ingestion (Dec 14–20)
+**Goal:** raw data for three sources lands in ADLS reproducibly.
+
+- [ ] Create the Azure free account. Upgrade to pay-as-you-go: the Databricks trial needs it, and you keep any remaining credit. Set budget alerts (e.g. 25%, 50%, 90% of what you're willing to spend).
+- [ ] Terraform (`infra/terraform`):
+  - resource group
+  - ADLS Gen2 with hierarchical namespace and containers `landing`, `uc`
+  - Key Vault
+  - Function App (Python, consumption plan) with Application Insights
+  - system-assigned managed identity with *Storage Blob Data Contributor* and *Key Vault Secrets User*
+- [ ] `cnp_ingest` package:
+  - shared ADLS writer: Parquet with `_ingested_at`, `_source_uri` and `_run_id` columns, Hive-style partition paths, and a JSON manifest per run
+- [ ] M-Lab extractor:
+  - parameterized SQL in `sql/mlab_ndt7_canada.sql`
+  - always filters on the `date` partition column (the view refuses queries without it)
+  - runs as the `measurement-lab` project
+  - CLI backfill of **12 months in monthly chunks**, run from your laptop
+- [ ] ISED extractor: download `Site_Data_Extract_FX.zip`, compute a SHA-256 hash, skip if unchanged, and land it under `landing/ised/site_data/extract_month=YYYY-MM/`.
+- [ ] **Profile the ISED extract:** row count, candidate natural keys, null rates, duplicate patterns. Write the findings into `DATA_SOURCES.md`.
+- [ ] StatCan: one-off load of the CSD boundary file (convert to WKT with GeoPandas) and population counts.
+- [ ] `pytest` for all three extractors (mocked).
+- [ ] ADR-0001 *Why Azure + Databricks + dbt*. ADR-0002 *Querying M-Lab: ndt7 over ndt7_union (cost vs coverage)* (draft notes in `docs/decisions/0002-mlab-ndt7-over-union.md`).
+
+**Done when:** `terraform apply` from scratch recreates everything; ADLS holds 12 months of M-Lab Canada tests, the current ISED extract and the CSD geography; tests pass.
+**Career action:** none yet. Keep applying as normal.
+
+### Week 2: Databricks + bronze (Dec 21–27, holiday week)
+**Goal:** every landed file becomes a bronze Delta table, incrementally and idempotently.
+
+- [ ] Terraform the **Azure Databricks workspace (Trial tier, 14 days of free DBUs)**. Start it this week so the free period covers Weeks 2–3.
+- [ ] Unity Catalog:
+  - access connector (managed identity)
+  - storage credential and external location on `landing`
+  - catalog `cnp_dev`
+  - schemas
+- [ ] Auto Loader notebooks for M-Lab, ISED and StatCan:
+  - `cloudFiles` with schema hints and `_rescued_data`
+  - `_metadata.file_path` → `_source_file`
+  - `trigger(availableNow=True)` with one checkpoint per table
+- [ ] Asset Bundle (`databricks.yml`, `resources/jobs.yml`) with a `bronze` job. Deploy with `databricks bundle deploy` and run it.
+- [ ] Idempotency check: re-run the job and confirm 0 new rows.
+
+**Done when:** the bronze job loads everything; a second run is a no-op; table row counts match landing file counts.
+
+### Week 3: dbt core models = MVP (Dec 28 – Jan 3)
+**Goal:** a working, tested dimensional model for M-Lab + ISED + geography.
+
+- [ ] `dbt init`:
+  - profile using env vars (`DATABRICKS_HOST`, `DATABRICKS_HTTP_PATH`, `DATABRICKS_TOKEN`) and catalog `cnp_dev`
+  - `packages.yml` with `dbt_utils` and `dbt_expectations`
+  - `.sqlfluff` with the dbt templater
+  - `generate_schema_name` macro
+- [ ] Sources with freshness. Staging: `stg_mlab__speed_tests`, `stg_ised__sites`, `stg_statcan__csd`, `stg_statcan__population`.
+- [ ] Seeds (§4.2). Research the ASN list and the ownership dates yourself, and cite where each came from in the seed's YAML.
+- [ ] Intermediate: `int_geo__csd_h3`, `int_mlab__tests_geocoded`, `int_mlab__tests_localized` (time zones), `int_operators__asn_resolved`.
+- [ ] Snapshot `snp_ised_sites`, using the key found in Week 1.
+- [ ] Core marts: all dimensions in §4.3, plus `fct_speed_test` and `fct_network_quality_daily`.
+- [ ] Tests from §4.7 for these models, including the two unit tests.
+- [ ] Add a `dbt build` task to the bundle job after bronze. Use the native dbt task, or a notebook task that runs dbt.
+- [ ] README v1: problem, architecture diagram, lineage screenshot, one chart (peak vs off-peak median throughput by operator).
+
+**Done when:** `dbt build` is green end to end; the lineage graph looks clean; README v1 is pushed.
+**Career actions (MVP):**
+- Pin the repo on GitHub.
+- Add a **P-07** entry to `EXPERIENCE_BANK.md` in the Resume folder.
+- Start linking the repo in applications.
+- Optional LinkedIn post: "what I learned resolving ASNs to Canadian operators".
+
+**Note:** the Databricks trial ends around Jan 4. Before then, apply the cost settings in §8.
+
+### Week 4: Ookla + broadband map (Jan 4–10)
+**Goal:** all five sources modelled.
+
+- [ ] Data Factory, via Terraform or pipeline JSON:
+  - HTTP linked service (anonymous) to `https://ookla-open-data.s3.amazonaws.com`
+  - parameterized pipeline with a ForEach over type × quarter, doing a binary copy into `landing/ookla/type=…/year=…/quarter=…/`
+  - backfill 8 quarters
+- [ ] National Broadband Data: one-off Python download of the hexagon coverage CSVs and geometry.
+- [ ] Bronze for Ookla, filtered to Canada's bounding box early to cut volume, and for the NBD files.
+- [ ] dbt models:
+  - `stg_ookla__tiles` and `stg_nbd__coverage_hex`
+  - `int_ookla__tiles_geocoded` (tile centroid → H3 → CSD)
+  - `fct_tile_performance_quarterly` (`replace_where` on quarter)
+  - `fct_coverage_hex`
+  - `fct_site_monthly`
+- [ ] Tests for all of the above.
+- [ ] ADR-0003 *Geography conformance via H3 → CSD*.
+
+**Done when:** every source shows in the lineage graph and `dbt build` is green.
+
+### Week 5: Marts, findings, orchestration (Jan 11–17)
+**Goal:** answer the four questions and let the pipeline run itself.
+
+- [ ] Build the four `mart_*` models with enforced contracts.
+- [ ] Bundle job:
+  - daily schedule: bronze → `dbt build`
+  - email on failure
+  - a freshness task (`dbt source freshness`)
+- [ ] Azure Function timers: M-Lab daily (re-pulls the last 3 days), ISED monthly on the 3rd.
+- [ ] Power BI Desktop report on the SQL warehouse, with 4 pages, one per question. Export PNGs to `reports/`.
+- [ ] `docs/FINDINGS.md`: each question → the answer with real numbers → the caveat → one chart.
+- [ ] ADR-0004 *Peak-hour definition and time zones*.
+
+**Done when:** the job has run 3 days in a row without you touching it, and `FINDINGS.md` has four answered questions.
+
+### Week 6: CI/CD, docs, polish (Jan 18–24)
+**Goal:** a repo a hiring manager can understand in 2 minutes.
+
+- [ ] `ci.yml`, on pull request:
+  - `ruff` + `pytest`
+  - `sqlfluff lint`
+  - **slim CI**: `dbt build --select state:modified+ --defer`, comparing against the production manifest, in the `cnp_ci` catalog
+- [ ] `deploy.yml`, on merge to `main`: `databricks bundle deploy`, plus dbt docs → GitHub Pages.
+- [ ] `terraform-plan.yml`: runs `terraform plan` on changes to `infra/`.
+- [ ] Pre-commit hooks.
+- [ ] Final README:
+  - 30-second summary
+  - architecture
+  - how to run
+  - model diagram
+  - test count
+  - findings
+  - ADR list
+  - cost notes
+  - attribution
+  - a 3-minute demo video link
+- [ ] `docs/INTERVIEW_NOTES.md`: 5 STAR stories, drawn from §4.1.
+- [ ] Cost wind-down: pause schedules, keep ADLS, and `terraform destroy` the workspace if you're not demoing.
+
+**Done when:** the Definition of Done (§10) is all checked.
+**Career actions:**
+- Final resume bullets in the AE, DA and telecom masters.
+- Add the project to LinkedIn Featured.
+- Update the experience bank entry with real numbers.
+
+---
+
+## 8. Accounts and cost plan
+
+| Item | Plan |
+|---|---|
+| **GCP / M-Lab** | Run queries *as* the `measurement-lab` project after joining M-Lab Discuss, so M-Lab pays. **Never** save results to BigQuery tables in your own project, and always filter on the `date` partition column. |
+| **Azure account** | Free account: USD 200 credit for 30 days. Sign up Dec 14, so the credit runs to about Jan 13. Upgrade to pay-as-you-go right away; you keep the remaining credit. |
+| **Databricks** | Workspace on the **Trial (Premium, 14-day free DBUs)** tier, starting about Dec 21. Azure VM charges still come out of your credit. Databricks Free Edition is a free sandbox for practising dbt syntax, but it can't use your own ADLS storage. |
+| **Guardrails** | Budget alerts. SQL warehouse at the smallest size with auto-stop at 10 min. Single-node job compute. One daily schedule. Pause schedules when not demoing. Ask before creating anything new that costs money. |
+| **After Jan 24** | Keep ADLS and the code. Destroy or stop compute. Record the demo video before tearing down. |
+
+---
+
+## 9. Stretch list (only if ahead; cut in this order)
+
+1. OpenCelliD (MCC 302) vs ISED licensed sites: crowdsourced vs official network footprint.
+2. Switch `fct_speed_test` from merge + lookback to dbt **microbatch**, and write an ADR comparing the two.
+3. Databricks AI/BI Genie space over the marts (natural-language Q&A), or reuse your LLM SQL agent on the gold layer.
+4. Simple baseline: forecast next quarter's rural median speed per province.
+
+---
+
+## 10. Definition of Done (portfolio-ready)
+
+- [ ] Fresh clone + README steps → pipeline runs (documented env vars, no hidden manual steps)
+- [ ] `dbt build` green; ≥ 60 tests; every model documented; dbt docs on GitHub Pages
+- [ ] CI runs on every PR; the main branch deploys
+- [ ] 4 findings with real numbers and caveats
+- [ ] ≥ 4 ADRs
+- [ ] README with architecture, lineage, model diagram, screenshots, demo video
+- [ ] No secrets in Git history (`git log -p | grep -i secret` is clean)
+- [ ] Resume bullet uses only numbers that came from the project
+
+---
+
+## 11. Risks and fallbacks
+
+| Risk | Fallback |
+|---|---|
+| M-Lab service-account approval is slow | Backfill and develop with your personal `gcloud auth` from the laptop CLI. Switch the Function to the service account when approved. |
+| An M-Lab view or schema changes | Staging contract + freshness test fail loudly. Pin the column list in SQL, never `SELECT *`. |
+| No clean natural key in the ISED extract | Composite key + a hash; document it in an ADR. It's a good story either way. |
+| Holiday weeks eat time | Week 2 is deliberately light. Protect the Week 3 MVP by moving README polish to Week 6. |
+| Cost creep | Guardrails in §8. Check Cost Management every Sunday. |
+| Too few tests in rural CSDs | `is_low_sample` flag; aggregate to census division; say so in the findings. |
+
+---
+
+## 12. Resume and interview outputs (fill in with real numbers in Week 6)
+
+**Draft resume bullet (AE / DE master):**
+> Built *Canada Network Pulse*, an Azure + Databricks lakehouse joining M-Lab, Ookla, ISED and StatCan data (**[N] M rows**). Modelled in dbt (staging → marts, SCD2 snapshots, incremental merge with late-data lookback, H3 geospatial conformance) with **[N] tests**, slim CI in GitHub Actions and Terraform-managed infrastructure.
+
+**Draft resume bullet (telecom / network analyst master):**
+> Analysed peak-hour throughput and latency KQIs for Canadian ISPs from **[N]** crowdsourced tests and compared them against official 50/10 Mbps coverage claims, finding **[finding]** in **[N]** rural census subdivisions.
+
+**Interview story bank** (write each in `docs/INTERVIEW_NOTES.md` as it happens):
+1. Finding the ISED natural key (data profiling)
+2. Mapping ASNs and licensees to operators with ownership history (entity resolution, SCD2)
+3. Peak hour across six time zones (unit tests)
+4. Designing for an upstream that changes (contracts, freshness)
+5. Keeping a cloud project under budget (cost decisions)
