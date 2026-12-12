@@ -273,9 +273,9 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
 
 - [x] Join the **M-Lab Discuss** Google group with your Google account. *(done Dec 10; it's the second signed-in Google account, so use `&authuser=1` in console URLs)*
 - [x] In the BigQuery console, select project `measurement-lab` and run a test query on `ndt.ndt7_union`. Filter the `date` partition column to one day and `client.Geo.CountryCode = 'CA'`. Save the schema (column list) to `docs/img/mlab_schema.png` or a text file. *(done Dec 12; schema in `docs/mlab_schema.csv`; compared with `ndt.ndt7` and switched to it, see `DATA_SOURCES.md`)*
-- [ ] Create a small GCP project and a service account. **Email support@measurementlab.net** asking them to add the service account to M-Lab Discuss. Do this now; it's manual and may take days.
-- [ ] In this folder (`Analytics_Using_AI\canada-network-pulse`), run `git init`, create a public GitHub repo `canada-network-pulse`, and push the docs.
-- [ ] Check local tools: Python 3.11+, Git, Azure CLI, Terraform, Databricks CLI, Azure Functions Core Tools, `dbt-databricks`, `pre-commit`.
+- [x] Create a small GCP project and a service account. **Email support@measurementlab.net** asking them to add the service account to M-Lab Discuss. Do this now; it's manual and may take days.
+- [x] In this folder (`Analytics_Using_AI\canada-network-pulse`), run `git init`, create a public GitHub repo `canada-network-pulse`, and push the docs.
+- [x] Check local tools: Python 3.11+, Git, Azure CLI, Terraform, Databricks CLI, Azure Functions Core Tools, `dbt-databricks`, `pre-commit`.
 - [ ] **Don't create the Azure account yet.** The 30-day credit clock starts at sign-up, so do it on Monday.
 
 **Done when:** a Canada test query returns rows, the M-Lab service-account email is sent, and the repo is live.
