@@ -8,6 +8,6 @@ terraform {
     storage_account_name = "stcnptfstate7k2q"
     container_name       = "tfstate"
     key                  = "cnp-dev.tfstate"
-    use_azuread_auth     = true   # sign in with Entra ID, no storage keys
+    use_azuread_auth     = true # sign in with Entra ID, no storage keys
   }
 }

@@ -302,7 +302,7 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
 - [ ] **Profile the ISED extract:** row count, candidate natural keys, null rates, duplicate patterns. Write the findings into `DATA_SOURCES.md`.
 - [ ] StatCan: one-off load of the CSD boundary file (convert to WKT with GeoPandas) and population counts.
 - [ ] `pytest` for all three extractors (mocked).
-- [ ] ADR-0001 *Why Azure + Databricks + dbt*. ADR-0002 *Querying M-Lab: ndt7 over ndt7_union (cost vs coverage)* (draft notes in `docs/decisions/0002-mlab-ndt7-over-union.md`).
+- [ ] ADR-0001 *Why Azure + Databricks + dbt*. ADR-0002 *Querying M-Lab: ndt7 over ndt7_union (cost vs coverage)* (draft notes in `docs/decisions/0002-mlab-ndt7-over-union.md`). ADR-0006 *Terraform remote state in Azure Storage* (decided Dec 15; write it after the bootstrap works).
 
 **Done when:** `terraform apply` from scratch recreates everything; ADLS holds 12 months of M-Lab Canada tests, the current ISED extract and the CSD geography; tests pass.
 **Career action:** none yet. Keep applying as normal.
