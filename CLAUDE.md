@@ -55,6 +55,13 @@ Read these before doing anything:
 
 ## Conventions
 
+- **Git (GitHub Flow):**
+  - `main` always works; no direct commits to `main` (branch protection: PR required)
+  - one task per branch, branched from an up-to-date `main`; name it `type/short-description`, using the commit types (`feat/`, `fix/`, `docs/`, `test/`, `ci/`, `chore/`, `refactor/`), lowercase with hyphens, e.g. `feat/terraform-foundation`
+  - small commits with conventional messages (`feat(infra): …`)
+  - push the branch, open a PR, review it, **squash merge**, delete the branch
+  - commit or stash unrelated changes before switching branches, so each PR holds only its task
+
 - **Landing paths:** `landing/<source>/<dataset>/<partition_col>=<value>/`.
 - **Ingestion:**
   - every extractor is idempotent (re-running the same date gives the same files)

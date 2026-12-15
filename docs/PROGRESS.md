@@ -15,14 +15,14 @@
 Legend: ⬜ not started · 🟨 in progress · ✅ done · ⛔ blocked
 
 **Key dates to watch**
-- Azure $200 credit expires: ~30 days after sign-up → write the date here: ________
+- Azure: pay-as-you-go, USD 60 budget (free trial already used). 12-month free services end: ________
 - Databricks trial (14 free DBU days) ends: ________
-- Email send for M-Lab service account: 12th Dec, 2026
+- Email send for M-Lab service account: 12th Dec, 2026, Got approved on 2026-12-15
 - M-Lab service account approved: ________
 
 ## Blockers
 
-- waiting for the M-LAB service account (Email Send 2012-12-12) (Not needed until function are created)
+- waiting for the M-LAB service account (Email Send 2026-12-12) (Not needed until function are created) , Got approved on 2026-12-15
 
 ## Session log
 

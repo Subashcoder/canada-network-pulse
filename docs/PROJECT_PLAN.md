@@ -6,7 +6,8 @@
 > **MVP checkpoint:** Jan 3, 2027 (end of Week 3)
 > **Stack:**
 > - Azure: Functions, ADLS Gen2, Key Vault, Data Factory
-> - Azure Databricks: Unity Catalog, Auto Loader, Jobs, SQL warehouse, H3
+> - Azure Databricks: Unity Catalog, Auto Loader, Jobs, single-node cluster compute, H3
+> **Budget:** about USD 60 in total, pay-as-you-go (see §8)
 > - dbt Core with dbt-databricks
 > - Terraform, GitHub Actions, Power BI Desktop
 >
@@ -77,7 +78,7 @@ flowchart LR
   subgraph DBX[Azure Databricks · Unity Catalog]
     I[Bronze<br/>Auto Loader]
     J[dbt<br/>staging → intermediate → marts]
-    L[SQL warehouse]
+    L[Single-node cluster<br/>dbt + BI compute]
   end
   A --> F
   B --> F
@@ -276,14 +277,14 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
 - [x] Create a small GCP project and a service account. **Email support@measurementlab.net** asking them to add the service account to M-Lab Discuss. Do this now; it's manual and may take days.
 - [x] In this folder (`Analytics_Using_AI\canada-network-pulse`), run `git init`, create a public GitHub repo `canada-network-pulse`, and push the docs.
 - [x] Check local tools: Python 3.11+, Git, Azure CLI, Terraform, Databricks CLI, Azure Functions Core Tools, `dbt-databricks`, `pre-commit`.
-- [ ] **Don't create the Azure account yet.** The 30-day credit clock starts at sign-up, so do it on Monday.
+- [x] ~~Don't create the Azure account yet.~~ *(Dec 12: the free trial was already used on the existing account, so the project runs on pay-as-you-go with a USD 60 budget; see §8.)*
 
 **Done when:** a Canada test query returns rows, the M-Lab service-account email is sent, and the repo is live.
 
 ### Week 1: Azure foundation + ingestion (Dec 14–20)
 **Goal:** raw data for three sources lands in ADLS reproducibly.
 
-- [ ] Create the Azure free account. Upgrade to pay-as-you-go: the Databricks trial needs it, and you keep any remaining credit. Set budget alerts (e.g. 25%, 50%, 90% of what you're willing to spend).
+- [ ] Upgrade the **existing** Azure account to pay-as-you-go. Open the **Free services** page and note in §8 which 12-month free services are still active and when they end. **Before creating any resource**, set a **USD 60 budget** with alerts at 25%, 50%, 75% and 90%, on both actual and forecast spend.
 - [ ] Terraform (`infra/terraform`):
   - resource group
   - ADLS Gen2 with hierarchical namespace and containers `landing`, `uc`
@@ -309,7 +310,11 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
 ### Week 2: Databricks + bronze (Dec 21–27, holiday week)
 **Goal:** every landed file becomes a bronze Delta table, incrementally and idempotently.
 
-- [ ] Terraform the **Azure Databricks workspace (Trial tier, 14 days of free DBUs)**. Start it this week so the free period covers Weeks 2–3.
+- [ ] Terraform the **Azure Databricks workspace**. Use the Trial tier (14 days of free DBUs) if your subscription is still offered it; otherwise use Premium, which Unity Catalog needs. Start it this week so any free period covers Weeks 2–3.
+  - set `custom_parameters { no_public_ip = false }` so Azure doesn't create a **NAT gateway**, which bills about USD 1/day even when idle
+  - after `apply`, open the managed resource group (`databricks-rg-…`) and confirm there is no NAT gateway
+  - one single-node all-purpose cluster (e.g. `Standard_DS3_v2`) with **auto-terminate after 15 min**, used for notebooks and dbt
+  - ADR-0005 *Keeping Azure Databricks under budget* (NAT gateway, cluster instead of SQL warehouse, paused schedules)
 - [ ] Unity Catalog:
   - access connector (managed identity)
   - storage credential and external location on `landing`
@@ -328,7 +333,8 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
 **Goal:** a working, tested dimensional model for M-Lab + ISED + geography.
 
 - [ ] `dbt init`:
-  - profile using env vars (`DATABRICKS_HOST`, `DATABRICKS_HTTP_PATH`, `DATABRICKS_TOKEN`) and catalog `cnp_dev`
+  - profile using env vars (`DATABRICKS_HOST`, `DATABRICKS_HTTP_PATH`, `DATABRICKS_TOKEN`) and catalog `cnp_dev`; `DATABRICKS_HTTP_PATH` points to the **single-node cluster**, not a SQL warehouse
+  - practise new dbt patterns in **Databricks Free Edition** first, so paid cluster hours go to the real build
   - `packages.yml` with `dbt_utils` and `dbt_expectations`
   - `.sqlfluff` with the dbt templater
   - `generate_schema_name` macro
@@ -375,11 +381,11 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
 
 - [ ] Build the four `mart_*` models with enforced contracts.
 - [ ] Bundle job:
-  - daily schedule: bronze → `dbt build`
+  - daily schedule: bronze → `dbt build`, on job compute; defined in the bundle with `pause_status: PAUSED`, and unpaused only for the 3-day unattended run and for demos
   - email on failure
   - a freshness task (`dbt source freshness`)
 - [ ] Azure Function timers: M-Lab daily (re-pulls the last 3 days), ISED monthly on the 3rd.
-- [ ] Power BI Desktop report on the SQL warehouse, with 4 pages, one per question. Export PNGs to `reports/`.
+- [ ] Power BI Desktop report connected to the single-node cluster (import mode, so the cluster can stop after refresh), with 4 pages, one per question. Export PNGs to `reports/`.
 - [ ] `docs/FINDINGS.md`: each question → the answer with real numbers → the caveat → one chart.
 - [ ] ADR-0004 *Peak-hour definition and time zones*.
 
@@ -422,9 +428,10 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
 | Item | Plan |
 |---|---|
 | **GCP / M-Lab** | Run queries *as* the `measurement-lab` project after joining M-Lab Discuss, so M-Lab pays. **Never** save results to BigQuery tables in your own project, and always filter on the `date` partition column. |
-| **Azure account** | Free account: USD 200 credit for 30 days. Sign up Dec 14, so the credit runs to about Jan 13. Upgrade to pay-as-you-go right away; you keep the remaining credit. |
-| **Databricks** | Workspace on the **Trial (Premium, 14-day free DBUs)** tier, starting about Dec 21. Azure VM charges still come out of your credit. Databricks Free Edition is a free sandbox for practising dbt syntax, but it can't use your own ADLS storage. |
-| **Guardrails** | Budget alerts. SQL warehouse at the smallest size with auto-stop at 10 min. Single-node job compute. One daily schedule. Pause schedules when not demoing. Ask before creating anything new that costs money. |
+| **Azure account** | The existing account's free trial ($200 credit) is already used, so the project runs on **pay-as-you-go** with a **total budget of about USD 60**. Budget alerts at 25/50/75/90% (actual + forecast) are set before any resource is created. Always-free services (Functions 1M requests, Data Factory low-frequency activities, Cost Management) apply; 12-month free services (Key Vault, Blob 5 GB) apply only if still within 12 months of the original sign-up: *record what the Free services page shows here: ________* |
+| **Estimated spend** (rough, list prices) | Storage, Key Vault, Functions, Data Factory: about USD 0–5. Azure Databricks (VMs + DBUs): about USD 30–40. Total target: under USD 60. Check real numbers in Cost Management. |
+| **Databricks** | Azure Databricks workspace (Trial tier if offered, otherwise Premium), starting about Dec 21. `no_public_ip = false` so no NAT gateway is created. One single-node cluster with auto-terminate at 15 min for notebooks, dbt and Power BI. **No SQL warehouse** by default (serverless 2X-Small is about USD 2.80/hour). Scheduled jobs use job compute. **Databricks Free Edition** is the free sandbox for practising SQL, Spark and dbt; it can't read your own ADLS, so it is not used for the real pipeline. |
+| **Guardrails** | Everything is built to run unattended (timers, scheduled job), but kept **off when not working**: bundle schedule `PAUSED`, Function timers disabled in the portal when not needed, cluster auto-terminates. Unpause only for the Week 5 three-day unattended run and demos. Check Cost Management **every 2–3 days in Weeks 2–3**, weekly after. Ask before creating anything new that costs money. |
 | **After Jan 24** | Keep ADLS and the code. Destroy or stop compute. Record the demo video before tearing down. |
 
 ---
@@ -459,7 +466,11 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
 | An M-Lab view or schema changes | Staging contract + freshness test fail loudly. Pin the column list in SQL, never `SELECT *`. |
 | No clean natural key in the ISED extract | Composite key + a hash; document it in an ADR. It's a good story either way. |
 | Holiday weeks eat time | Week 2 is deliberately light. Protect the Week 3 MVP by moving README polish to Week 6. |
-| Cost creep | Guardrails in §8. Check Cost Management every Sunday. |
+| Cost creep | Guardrails in §8. Check Cost Management every 2–3 days in Weeks 2–3, then weekly. |
+| Azure free trial already used (no $200 credit) | Pay-as-you-go with a USD 60 budget and the guardrails in §8. Decided Dec 12. |
+| Hidden idle cost: Databricks NAT gateway (about USD 1/day) | `no_public_ip = false` on the workspace; check the managed resource group after `apply`. |
+| A cluster left running | Auto-terminate at 15 min on every cluster; budget alerts on forecast spend. |
+| Budget runs out before Week 6 | Last-resort fallback: move compute to Databricks Free Edition with landing in UC volumes. This loses the ADLS / managed identity / Terraform-for-Databricks part of the story, so only if forced. |
 | Too few tests in rural CSDs | `is_low_sample` flag; aggregate to census division; say so in the findings. |
 
 ---

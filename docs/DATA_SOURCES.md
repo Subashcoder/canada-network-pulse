@@ -17,6 +17,10 @@ Details checked Dec 10, 2026. Re-check each source when you start work on it: UR
 | **Docs quirk** | M-Lab's knowledge-base pages are hosted under `kb.mlab-sandbox.measurementlab.net`. |
 | **Known history** | A change to the `ndt7` view broke `unified_downloads` queries in July 2025, so build in fail-loud schema checks. M-Lab staff also note the unified views use far more query quota than querying ndt7 directly. |
 | **Precision** | Client location comes from IP geolocation, accurate to about city level. Use it at CSD level only. |
+| **What it measures** | End-to-end, user-side internet performance (IP layer): integrity KPIs only (throughput, latency, loss). Tests come from any device on any network, both **fixed broadband** (home Wi-Fi / Ethernet) and **mobile data** (LTE/5G). No RAN KPIs (accessibility, retainability, radio quality); those are operator-only data. |
+| **Caveat: fixed vs mobile mixed** | Operators selling both fixed and mobile often use the same ASN, and client IPs are anonymized, so a row usually can't be labelled fixed or mobile. `raw.*.ClientMetadata` may identify the client app/platform: check real values before relying on it. Verify any operator-specific mobile ASNs when building the ASN seed. For a clean mobile view, use Ookla `type=mobile` tiles. |
+| **Caveat: whole path measured** | A result includes the user's Wi-Fi, router and device (fixed) or radio conditions (mobile), not only the operator's network. Treat it as user-experienced quality; don't attribute the full gap vs. claimed speeds to the operator. |
+| **Caveat: self-selection** | People often test when the connection feels slow, so results lean worse than typical experience, and rural CSDs may have few tests (`is_low_sample` flag). |
 | **Landing path** | `landing/mlab/ndt7/test_date=YYYY-MM-DD/part-0000.parquet` |
 | **Refresh** | Daily timer re-pulls the last 3 days (late-arriving rows). dbt merges on `test_id`. |
 
