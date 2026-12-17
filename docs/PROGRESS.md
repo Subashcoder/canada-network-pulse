@@ -17,18 +17,25 @@ Legend: ⬜ not started · 🟨 in progress · ✅ done · ⛔ blocked
 **Key dates to watch**
 - Azure: pay-as-you-go, USD 60 budget (free trial already used). 12-month free services end: ________
 - Databricks trial (14 free DBU days) ends: ________
-- Email send for M-Lab service account: 12th Dec, 2026, Got approved on 2026-12-15
-- M-Lab service account approved: ________
+- M-Lab service account: email sent 2026-12-12 · **approved 2026-12-15**
+- Azure budget: USD 30/month (billing-account scope), forecast + actual alerts
 
 ## Blockers
 
-- waiting for the M-LAB service account (Email Send 2026-12-12) (Not needed until function are created) , Got approved on 2026-12-15
+*(none)*
+
+Resolved:
+- M-Lab service account approval (emailed 2026-12-12, approved 2026-12-15). Its JSON key goes **straight into Key Vault** when the extractor needs it, never into the repo folder.
+
+Watch:
+- Known provider issue on the Flex Function App (`infra/terraform/KNOWN_ISSUES.md` #1). Not blocking now; a **Week 5 gate before deploying Function code**.
 
 ## Session log
 
 Newest first. One line per session: date · what changed · what's next.
 
+- 2026-12-17 · Terraform foundation finished on `feat/terraform-foundation` (PR #1): ADLS Gen2 lake `stcnpdevlakezc1a` (containers `landing`, `uc-managed`; keys disabled, verified: Entra write OK, key auth rejected), Key Vault `kv-cnp-dev-zc1a` (RBAC, 7-day soft delete), Log Analytics + App Insights (0.5 GB/day cap, 30-day retention), Flex Consumption Function App `func-cnp-dev-zc1a` (Python 3.11, system-assigned identity with 3 single-resource roles); `terraform plan` = no drift. Found a provider bug injecting a key-based `AzureWebJobsStorage` setting → KNOWN_ISSUES #1 + Week 5 gate. Planned event-driven orchestration (manifest written last + Databricks file arrival trigger, ADR-0007 starter). INTERVIEW_NOTES created (6 stories) · Next: review + squash merge PR #1, then `cnp_ingest` package (ADLS writer + manifest) · Blocker: none
+- 2026-12-15 · Upgraded the existing Azure account to pay-as-you-go (free trial already used), USD 30/month budget; `az login --tenant` needed for MFA. GitHub Flow convention added to CLAUDE.md, branch `feat/terraform-foundation`. Bootstrapped Terraform remote state (`rg-cnp-tfstate` / `stcnptfstate7k2q`, script in `infra/bootstrap/`); hit and fixed unregistered `Microsoft.Storage`, Git Bash path conversion, and tag syntax; ADR-0006 accepted. Terraform scaffold + `rg-cnp-dev` applied. M-Lab service account approved · Next: ADLS Gen2, Key Vault, monitoring, Function App
+- 2026-12-12 · Compared ndt7_union vs ndt7 for one day of CA tests (39.09 GB vs 324 MB scanned, 196,731 vs 192,541 rows, 2.1% gap) → chose ndt.ndt7, ADR-0002 drafted; `id` confirmed unique (candidate PK); schema saved to docs/mlab_schema.csv; GCP project + service account created and M-Lab emailed; repo live on GitHub; Azure CLI, Terraform, Databricks CLI, Func Core Tools installed · Next: Week 1, create Azure account (Mon Dec 14) · Blocker: waiting on M-Lab SA approval
 - 2026-12-11 · Joined M-Lab Discuss (second Google account → `authuser=1`); queries now run as `measurement-lab`. Learned `ndt7_union` requires a `date` partition filter; docs updated · Next: run the Canada test query with `date`, save the schema, record bytes processed, create service account + email M-Lab
 - 2026-12-10 · Plan, data sources, CLAUDE.md and README skeleton written · Next: Week 0 tasks (M-Lab Discuss, first query, service-account email, GitHub repo)
-
-- 2026-12-12 · Compared ndt7_union vs ndt7 for one day of CA tests (39.09 GB vs 324 MB scanned, 196,731 vs 192,541 rows, 2.1% gap) → chose ndt.ndt7, ADR-0002 drafted; `id` confirmed unique (candidate PK); schema saved to docs/mlab_schema.csv; GCP project + service account created and M-Lab emailed; repo live on GitHub; Azure CLI, Terraform, Databricks CLI, Func Core Tools installed · Next: Week 1, create Azure account (Mon Dec 14) · Blocker: waiting on M-Lab SA approval

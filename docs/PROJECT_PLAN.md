@@ -284,7 +284,7 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
 ### Week 1: Azure foundation + ingestion (Dec 14–20)
 **Goal:** raw data for three sources lands in ADLS reproducibly.
 
-- [ ] Upgrade the **existing** Azure account to pay-as-you-go. Open the **Free services** page and note in §8 which 12-month free services are still active and when they end. **Before creating any resource**, set a **USD 60 budget** with alerts at 25%, 50%, 75% and 90%, on both actual and forecast spend.
+- [X] Upgrade the **existing** Azure account to pay-as-you-go. Open the **Free services** page and note in §8 which 12-month free services are still active and when they end. **Before creating any resource**, set a **USD 60 budget** with alerts at 25%, 50%, 75% and 90%, on both actual and forecast spend.
 - [X] Terraform (`infra/terraform`):
   - resource group
   - ADLS Gen2 with hierarchical namespace and containers `landing`, `uc-managed`
