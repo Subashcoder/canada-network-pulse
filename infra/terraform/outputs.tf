@@ -22,3 +22,13 @@ output "key_vault_uri" {
   description = "Key Vault URI (used in Key Vault references)."
   value       = azurerm_key_vault.main.vault_uri
 }
+
+output "log_analytics_workspace_name" {
+  description = "Log Analytics workspace name."
+  value       = azurerm_log_analytics_workspace.main.name
+}
+
+output "app_insights_name" {
+  description = "Application Insights name."
+  value       = azurerm_application_insights.main.name
+}
