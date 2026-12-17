@@ -42,9 +42,11 @@ Read these before doing anything:
 
 - **Python 3.11+:** package `ingestion/src/cnp_ingest`; `ruff`, `pytest`, type hints; Azure Functions Python v2 model
 - **Azure:**
-  - ADLS Gen2: containers `landing`, `uc`
-  - Key Vault, Function App (managed identity), Data Factory (Ookla HTTP copy)
-  - Terraform (`azurerm` + `databricks` providers) in `infra/terraform`
+  - ADLS Gen2: containers `landing`, `uc-managed` (Azure container names need 3–63 characters)
+  - Key Vault (RBAC), Function App on **Flex Consumption** (FC1, system-assigned managed identity), Data Factory (Ookla HTTP copy)
+  - Terraform (`azurerm`, `random`; `databricks` from Week 2) in `infra/terraform`; remote state in `rg-cnp-tfstate` (ADR-0006), bootstrapped by `infra/bootstrap/bootstrap-tfstate.sh`
+  - Storage account keys are disabled: all access is Entra ID (`--auth-mode login`, managed identities)
+  - **Before changing the Function App, read `infra/terraform/KNOWN_ISSUES.md`**
 - **Azure Databricks:**
   - Unity Catalog: catalogs `cnp_dev`, `cnp_ci`; schemas `bronze`, `staging`, `intermediate`, `marts`, `snapshots`, `seeds`
   - Auto Loader with `availableNow`
@@ -65,7 +67,7 @@ Read these before doing anything:
 - **Landing paths:** `landing/<source>/<dataset>/<partition_col>=<value>/`.
 - **Ingestion:**
   - every extractor is idempotent (re-running the same date gives the same files)
-  - each run writes `_ingested_at`, `_source_uri` and `_run_id`, plus a JSON manifest
+  - each run writes `_ingested_at`, `_source_uri` and `_run_id`, plus a JSON manifest written **last** to `landing/_manifests/<source>/<run_id>.json`; it is the completion marker that triggers the Databricks job (ADR-0007)
   - one package serves two entry points: `cli.py` (local backfills) and `function_app/` (timers)
 - **dbt names:**
   - `stg_<source>__<entity>`, `int_<domain>__<description>`, `dim_<entity>`, `fct_<process>`, `mart_<question>`
@@ -78,6 +80,16 @@ Read these before doing anything:
 ## Commands (fill in as they're created)
 
 ```bash
+# azure login (MFA is required: name the tenant)
+az login --tenant <tenant-id>
+
+# infra (from infra/terraform); review every plan before apply
+terraform init                      # again after adding a provider or changing the backend
+terraform fmt && terraform validate
+terraform plan -out=main.tfplan
+terraform apply main.tfplan
+terraform plan                      # after apply: expect "No changes" (drift check)
+
 # ingestion
 python -m cnp_ingest.cli mlab --start 2025-12-01 --end 2025-12-31
 pytest ingestion/tests
