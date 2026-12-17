@@ -92,7 +92,7 @@ flowchart LR
 ```
 
 **Cross-cutting pieces:**
-- Databricks Jobs: orchestration, deployed with an Asset Bundle
+- Databricks Jobs: orchestration, deployed with an Asset Bundle. The job is **event-driven**: a **file arrival trigger** on `landing/_manifests/` starts bronze → dbt when an extractor finishes. Each extractor writes its run manifest **last**, as the completion marker (ADR-0007).
 - dbt tests and source freshness
 - GitHub Actions: CI and deploy
 - Terraform: all Azure resources
@@ -285,14 +285,15 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
 **Goal:** raw data for three sources lands in ADLS reproducibly.
 
 - [ ] Upgrade the **existing** Azure account to pay-as-you-go. Open the **Free services** page and note in §8 which 12-month free services are still active and when they end. **Before creating any resource**, set a **USD 60 budget** with alerts at 25%, 50%, 75% and 90%, on both actual and forecast spend.
-- [ ] Terraform (`infra/terraform`):
+- [X] Terraform (`infra/terraform`):
   - resource group
   - ADLS Gen2 with hierarchical namespace and containers `landing`, `uc-managed`
   - Key Vault
   - Function App (Python, consumption plan) with Application Insights
   - system-assigned managed identity with *Storage Blob Data Contributor* and *Key Vault Secrets User*
+    -- Note: Flex consumption issue check known_issue.md
 - [ ] `cnp_ingest` package:
-  - shared ADLS writer: Parquet with `_ingested_at`, `_source_uri` and `_run_id` columns, Hive-style partition paths, and a JSON manifest per run
+  - shared ADLS writer: Parquet with `_ingested_at`, `_source_uri` and `_run_id` columns, Hive-style partition paths, and a JSON manifest per run written **after** all data files succeed, to `landing/_manifests/<source>/<run_id>.json` (file list, row counts, date range). The manifest is the "extraction complete" signal for Databricks.
 - [ ] M-Lab extractor:
   - parameterized SQL in `sql/mlab_ndt7_canada.sql`
   - always filters on the `date` partition column (the view refuses queries without it)
@@ -380,14 +381,18 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
 **Goal:** answer the four questions and let the pipeline run itself.
 
 - [ ] Build the four `mart_*` models with enforced contracts.
-- [ ] Bundle job:
-  - daily schedule: bronze → `dbt build`, on job compute; defined in the bundle with `pause_status: PAUSED`, and unpaused only for the 3-day unattended run and for demos
+- [ ] Bundle job (orchestration, ADR-0007):
+  - tasks: bronze → `dbt build` → `dbt source freshness`, on job compute, with task dependencies and retries
+  - **trigger: file arrival** on the `landing/_manifests/` path (Unity Catalog external location), so the job starts when an extractor (Function or ADF) finishes, not at a guessed time. Verify the trigger's current requirements and limits in the Databricks docs first.
+  - `pause_status: PAUSED` by default; unpaused only for the 3-day unattended run and for demos
+  - safety net: `dbt source freshness` fails the job if a source hasn't arrived on time
   - email on failure
-  - a freshness task (`dbt source freshness`)
+- [ ] **Before deploying any Function code: resolve the `AzureWebJobsStorage` known issue** (see §11 and `infra/terraform/KNOWN_ISSUES.md`). Run `terraform init -upgrade` and check whether the azurerm fix (PR #29099; issues #30732, #33211) is released. Then re-run `az functionapp config appsettings list` and confirm there is **no** plain `AzureWebJobsStorage` setting. If not fixed: delete it after apply (option B), or move the Function App to the `azapi` provider (option C, a new tool, so decide together).
 - [ ] Azure Function timers: M-Lab daily (re-pulls the last 3 days), ISED monthly on the 3rd.
 - [ ] Power BI Desktop report connected to the single-node cluster (import mode, so the cluster can stop after refresh), with 4 pages, one per question. Export PNGs to `reports/`.
 - [ ] `docs/FINDINGS.md`: each question → the answer with real numbers → the caveat → one chart.
 - [ ] ADR-0004 *Peak-hour definition and time zones*.
+- [ ] ADR-0007 *Event-driven orchestration: manifest marker + file arrival trigger*.
 
 **Done when:** the job has run 3 days in a row without you touching it, and `FINDINGS.md` has four answered questions.
 
@@ -439,6 +444,7 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
 ## 9. Stretch list (only if ahead; cut in this order)
 
 1. OpenCelliD (MCC 302) vs ISED licensed sites: crowdsourced vs official network footprint.
+1b. One master orchestrator over everything: an ADF pipeline that calls the extract Function, waits, then runs the Databricks job, replacing the separate timers + file trigger. Compare it with ADR-0007 in a new ADR.
 2. Switch `fct_speed_test` from merge + lookback to dbt **microbatch**, and write an ADR comparing the two.
 3. Databricks AI/BI Genie space over the marts (natural-language Q&A), or reuse your LLM SQL agent on the gold layer.
 4. Simple baseline: forecast next quarter's rural median speed per province.
@@ -469,6 +475,7 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
 | Cost creep | Guardrails in §8. Check Cost Management every 2–3 days in Weeks 2–3, then weekly. |
 | Azure free trial already used (no $200 credit) | Pay-as-you-go with a USD 60 budget and the guardrails in §8. Decided Dec 12. |
 | Hidden idle cost: Databricks NAT gateway (about USD 1/day) | `no_public_ip = false` on the workspace; check the managed resource group after `apply`. |
+| Provider bug: `azurerm_function_app_flex_consumption` injects `AzureWebJobsStorage` with an empty key, which overrides the identity-based `AzureWebJobsStorage__accountName` (found Dec 17, 2026) | Nothing runs until code is deployed. Re-check in Week 5 before deploying code (see the Week 5 task and `infra/terraform/KNOWN_ISSUES.md`). |
 | A cluster left running | Auto-terminate at 15 min on every cluster; budget alerts on forecast spend. |
 | Budget runs out before Week 6 | Last-resort fallback: move compute to Databricks Free Edition with landing in UC volumes. This loses the ADLS / managed identity / Terraform-for-Databricks part of the story, so only if forced. |
 | Too few tests in rural CSDs | `is_low_sample` flag; aggregate to census division; say so in the findings. |

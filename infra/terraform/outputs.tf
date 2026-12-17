@@ -32,3 +32,8 @@ output "app_insights_name" {
   description = "Application Insights name."
   value       = azurerm_application_insights.main.name
 }
+
+output "function_app_name" {
+  description = "Function App name (used when deploying code)."
+  value       = azurerm_function_app_flex_consumption.main.name
+}

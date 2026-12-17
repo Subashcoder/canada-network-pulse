@@ -45,6 +45,14 @@ Only facts and numbers that actually happened. Add a story when something intere
 - **A:** Remote `azurerm` backend in its **own resource group**, created once by a documented CLI bootstrap script: LRS, blob versioning, TLS 1.2, no public access, Entra ID authentication (`use_azuread_auth`). Recorded the trade-offs in ADR-0006.
 - **R:** `terraform plan` shows "Acquiring/Releasing state lock" (locking works), and destroying the project can never delete its own state.
 
+## 6. Verification caught a provider bug that `terraform plan` couldn't see
+*Infrastructure as code · verification · working with upstream issues* (Dec 17, 2026)
+
+- **S:** Deployed a Flex Consumption Function App with a managed identity and identity-based runtime storage (storage keys disabled). `terraform plan` reported "No changes".
+- **T:** Confirm the security design works in the live app, not just in the code.
+- **A:** Listed the live app settings. Found an extra `AzureWebJobsStorage` setting with an **empty account key**, injected by the azurerm provider. The runtime would use it ahead of the identity-based `AzureWebJobsStorage__accountName`. Traced it to open provider issues (#30732, #33211; fix pending in PR #29099), compared the reported workarounds, and documented the trade-offs in `infra/terraform/KNOWN_ISSUES.md`.
+- **R:** Caught weeks before code deployment, instead of as a silently failing timer. A Week 5 gate checks for the fix first, with two fallback options (delete the setting after apply, or the `azapi` provider). *Add the outcome in Week 5.*
+
 ---
 
 ## Smaller points (one-liners)
