@@ -42,7 +42,7 @@ Read these before doing anything:
 
 - **Python 3.11+:** package `ingestion/src/cnp_ingest`; `ruff`, `pytest`, type hints; Azure Functions Python v2 model
 - **Azure:**
-  - ADLS Gen2: containers `landing`, `uc`
+  - ADLS Gen2: containers `landing`, `uc-managed` (Azure container names need 3–63 characters)
   - Key Vault, Function App (managed identity), Data Factory (Ookla HTTP copy)
   - Terraform (`azurerm` + `databricks` providers) in `infra/terraform`
 - **Azure Databricks:**

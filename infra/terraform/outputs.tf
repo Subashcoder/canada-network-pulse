@@ -2,3 +2,13 @@ output "resource_group_name" {
   description = "Name of the main resource group."
   value       = azurerm_resource_group.main.name
 }
+
+output "lake_storage_account_name" {
+  description = "ADLS Gen2 account name (used by the extractors)."
+  value       = azurerm_storage_account.lake.name
+}
+
+output "lake_dfs_endpoint" {
+  description = "ADLS Gen2 endpoint (abfss:// paths use this host)."
+  value       = azurerm_storage_account.lake.primary_dfs_endpoint
+}
