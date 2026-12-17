@@ -35,6 +35,7 @@ resource "azurerm_service_plan" "func" {
 }
 
 # ── The Function App ─────────────────────────────────────────────────────
+#    # KNOWN ISSUE: the provider injects a key-based AzureWebJobsStorage setting. See KNOWN_ISSUES.md #1.
 resource "azurerm_function_app_flex_consumption" "main" {
   name                = "func-${local.name_prefix}-${random_string.suffix.result}" # func-cnp-dev-zc1a
   resource_group_name = azurerm_resource_group.main.name
