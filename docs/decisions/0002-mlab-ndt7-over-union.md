@@ -95,12 +95,23 @@ Other choices in the same query:
 
 Python dry run of the final query (both directions, all flag inputs), date = 2026-12-01: **3.2 GB per day, ≈1.2 TB for a 12-month backfill**. That is about 13× less than M-Lab's extended view for downloads alone.
 
+### First real landing (2026-12-01, run `20261221T222610Z-2300d612`)
+
+| Check | Result |
+|---|---|
+| Rows | 192,541 (the same as the Dec 12 count: the UUID filter removed none) |
+| Downloads / uploads | 111,089 / 81,452 |
+| Distinct `id` | 192,541 (unique) |
+| `has_both_directions` | false for every row |
+| No final snapshot (`is_complete` = false) | 2,080: 1,415 downloads (1.3%, the same as the comparison query) + 665 uploads (0.8%) |
+| Parquet size | 9.1 MB |
+
 ## Consequences
 
 - Lose ≈2.1% of Canadian tests (host-managed servers). *Open:* check whether the gap is skewed by province or ISP, or record it as a caveat in `FINDINGS.md`.
 - Our `is_valid_test` follows M-Lab's `IsValidBest` with one small difference: `IsComplete` tests the last snapshot's byte counter for NULL, not the whole snapshot.
 - `IsProduction`'s replacement was only checked on a day where every test was production. Both versions read the same `mlabN-xxxNN` name, so the risk is low, but non-production rows were not seen.
-- **Uploads have no packet-loss KPI.** M-Lab sets `LossRate` to NULL for uploads (the receiver can't tell loss from reordering).
+- **Uploads have no packet-loss KPI.** M-Lab's view replaces `LossRate` with NULL for uploads (the receiver can't tell loss from reordering), but the raw `ndt7` table **does** fill it in: on 2026-12-01 all 81,452 uploads had a value. We land the raw value (bronze stays a copy of the source), and staging sets `loss_rate` to NULL for uploads.
 - If M-Lab changes the flag logic, staging can follow without a re-pull for the limits we apply there (duration, bytes); a change to the SQL-side flags needs a re-pull.
 - The daily re-pull multiplies the cost by its look-back window (3 days = ≈9.6 GB per day). *Open:* measure how late M-Lab rows really arrive before fixing the window.
 - `id` is the candidate primary key. Deduplicate re-pulled rows in staging (latest `_ingested_at`) and test `unique` + `not_null`.

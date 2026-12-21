@@ -1,0 +1,112 @@
+"""Command line for local backfills.
+
+    python -m cnp_ingest.cli mlab --start 2025-12-01 --end 2026-11-30 --skip-existing
+    python -m cnp_ingest.cli mlab --start 2025-12-01 --end 2026-11-30 --dry-run
+
+The lake account comes from --account or the CNP_LAKE_ACCOUNT environment variable.
+"""
+
+import argparse
+import os
+import sys
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+
+from cnp_ingest import mlab
+from cnp_ingest.landing import AdlsLanding, Landing
+from cnp_ingest.mlab import EmptyDayError, QueryClient
+from cnp_ingest.paths import data_path
+
+# Measured with a dry run on 2026-12-01 (ADR-0002); used only for the estimate printed up front.
+MLAB_GB_PER_DAY = 3.2
+
+
+@dataclass
+class BackfillResult:
+    landed: list[date] = field(default_factory=list)
+    skipped: list[date] = field(default_factory=list)
+    empty: list[date] = field(default_factory=list)
+
+
+def days(start: date, end: date) -> Iterator[date]:
+    """Every day from start to end, both included."""
+    if end < start:
+        raise ValueError(f"--end ({end}) is before --start ({start})")
+    for offset in range((end - start).days + 1):
+        yield start + timedelta(days=offset)
+
+
+def mlab_day_path(day: date) -> str:
+    return data_path(mlab.SOURCE, mlab.DATASET, mlab.PARTITION_COL, day.isoformat())
+
+
+def backfill_mlab(
+    client: QueryClient,
+    landing: Landing,
+    start: date,
+    end: date,
+    skip_existing: bool = False,
+    log: Callable[[str], None] = print,
+) -> BackfillResult:
+    """Land one day at a time. Empty days are skipped; any other error stops the run."""
+    result = BackfillResult()
+    for day in days(start, end):
+        if skip_existing and landing.exists(mlab_day_path(day)):
+            log(f"{day}  skipped (already landed)")
+            result.skipped.append(day)
+            continue
+        began = time.monotonic()
+        try:
+            manifest = mlab.land_day(client, landing, day)
+        except EmptyDayError:
+            log(f"{day}  WARNING: no rows, skipped")
+            result.empty.append(day)
+            continue
+        log(f"{day}  {manifest['total_rows']:>8,} rows  {time.monotonic() - began:5.0f} s")
+        result.landed.append(day)
+    return result
+
+
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="cnp_ingest.cli")
+    sources = parser.add_subparsers(dest="source", required=True)
+    m = sources.add_parser("mlab", help="M-Lab NDT7, one BigQuery query per day")
+    m.add_argument("--start", type=date.fromisoformat, required=True, help="YYYY-MM-DD")
+    m.add_argument("--end", type=date.fromisoformat, required=True, help="YYYY-MM-DD, included")
+    m.add_argument("--account", default=os.environ.get("CNP_LAKE_ACCOUNT"), help="ADLS account")
+    m.add_argument("--skip-existing", action="store_true", help="skip days already landed")
+    m.add_argument("--dry-run", action="store_true", help="print the plan; query nothing")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    n_days = len(list(days(args.start, args.end)))
+    print(
+        f"M-Lab {args.start} -> {args.end}: {n_days} days, "
+        f"~{n_days * MLAB_GB_PER_DAY:,.0f} GB scanned on M-Lab's bill (fewer with --skip-existing)"
+    )
+    if args.dry_run:
+        return 0
+    if not args.account:
+        print("No lake account: pass --account or set CNP_LAKE_ACCOUNT.", file=sys.stderr)
+        return 2
+
+    result = backfill_mlab(
+        mlab.make_client(),
+        AdlsLanding(args.account),
+        args.start,
+        args.end,
+        skip_existing=args.skip_existing,
+    )
+    print(
+        f"Done: {len(result.landed)} landed, {len(result.skipped)} skipped, "
+        f"{len(result.empty)} empty {[d.isoformat() for d in result.empty]}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

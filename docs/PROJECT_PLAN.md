@@ -352,7 +352,7 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
   - `.sqlfluff` with the dbt templater
   - `generate_schema_name` macro
 - [ ] Sources with freshness. Staging: `stg_mlab__speed_tests`, `stg_ised__sites`, `stg_statcan__csd`, `stg_statcan__population`.
-  - `stg_mlab__speed_tests`: rename `id` → `test_id`; build `is_complete`, `is_small`, `is_short`, `is_long` from `final_snapshot_bytes` / `test_duration_ms` (limits 8192 bytes, 9 s, 60 s), then `is_valid_test` (M-Lab's `IsValidBest`) and `is_remote_server` (`server_country_code != 'CA'`); see ADR-0002
+  - `stg_mlab__speed_tests`: rename `id` → `test_id`; build `is_complete`, `is_small`, `is_short`, `is_long` from `final_snapshot_bytes` / `test_duration_ms` (limits 8192 bytes, 9 s, 60 s), then `is_valid_test` (M-Lab's `IsValidBest`) and `is_remote_server` (`server_country_code != 'CA'`); set `loss_rate` to NULL for uploads (the raw table fills it in, but M-Lab says it isn't meaningful); see ADR-0002
   - tests: `accepted_values` on `direction` (`download`, `upload`); `has_both_directions` is always false
 - [ ] Seeds (§4.2). Research the ASN list and the ownership dates yourself, and cite where each came from in the seed's YAML.
 - [ ] Intermediate: `int_geo__csd_h3`, `int_mlab__tests_geocoded`, `int_mlab__tests_localized` (time zones), `int_operators__asn_resolved`.
