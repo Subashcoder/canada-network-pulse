@@ -11,6 +11,7 @@ dependencies = [
   "azure-identity",
   "azure-storage-file-datalake",
   "pyarrow",
+  "google-cloud-bigquery>=3.25",
 ]
 
 [project.optional-dependencies]
@@ -21,6 +22,9 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+cnp_ingest = ["sql/*.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
