@@ -329,12 +329,15 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
   - schemas
 - [ ] Auto Loader notebooks for M-Lab, ISED and StatCan:
   - `cloudFiles` with schema hints and `_rescued_data`
+  - **M-Lab: `cloudFiles.allowOverwrites = true`.** The daily re-pull overwrites the same landing path, and by default Auto Loader skips a path it has already loaded, so late-arriving rows would never reach bronze. With it on, the changed file is read again; bronze keeps every run (told apart by `_run_id`), and staging keeps the newest row per `test_id`. Check the Databricks docs for this option's caveats first.
   - `_metadata.file_path` → `_source_file`
   - `trigger(availableNow=True)` with one checkpoint per table
 - [ ] Asset Bundle (`databricks.yml`, `resources/jobs.yml`) with a `bronze` job. Deploy with `databricks bundle deploy` and run it.
-- [ ] Idempotency check: re-run the job and confirm 0 new rows.
+- [ ] Idempotency checks:
+  - re-run the **bronze job** with no new files → 0 new rows
+  - re-run the **extractor** for one day, then the bronze job → that day's rows are added again with a new `_run_id`, and staging still has one row per `test_id`
 
-**Done when:** the bronze job loads everything; a second run is a no-op; table row counts match landing file counts.
+**Done when:** the bronze job loads everything; a second run with no new files is a no-op; each bronze table holds at least the rows in its current landing files (more where a file was overwritten by a re-pull).
 
 ### Week 3: dbt core models = MVP (Dec 28 – Jan 3)
 **Goal:** a working, tested dimensional model for M-Lab + ISED + geography.
