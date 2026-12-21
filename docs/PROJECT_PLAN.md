@@ -114,7 +114,7 @@ flowchart LR
 
 | # | Source | Access | Refresh | Load pattern | Role in model |
 |---|---|---|---|---|---|
-| 1 | **M-Lab NDT** (`measurement-lab.ndt.ndt7_union`) | BigQuery. M-Lab pays for queries once you join M-Lab Discuss | Daily | Python → Parquet → ADLS. 3-day re-pull for late rows | `fct_speed_test` (one row per test) |
+| 1 | **M-Lab NDT** (`measurement-lab.ndt.ndt7`, ADR-0002) | BigQuery. M-Lab pays for queries once you join M-Lab Discuss | Daily | Python → Parquet → ADLS, one query per day (≈3.2 GB scanned). Re-pull recent days for late rows | `fct_speed_test` (one row per test, download or upload) |
 | 2 | **ISED Spectrum Licence Site Data** (`Site_Data_Extract_FX.zip`) | Public HTTPS download | Monthly | Download, checksum, skip if unchanged | `snp_ised_sites` → `dim_site`, `fct_site_monthly` |
 | 3 | **Ookla open data** (fixed and mobile tiles) | Public S3 over HTTPS, no account | Quarterly | ADF HTTP copy, one file per type per quarter | `fct_tile_performance_quarterly` |
 | 4 | **National Broadband Data** (ISED, open.canada.ca) | Public download | About yearly | One-off load, re-check yearly | `fct_coverage_hex` (claimed coverage) |
@@ -166,7 +166,7 @@ flowchart LR
 
 | Model | Grain | Materialization | Key details |
 |---|---|---|---|
-| `fct_speed_test` | 1 row per M-Lab test | incremental `merge`, `unique_key=test_id`, 3-day lookback on `test_date` | Throughput, min RTT, loss. FKs: date, local hour, CSD, operator (as of test date) |
+| `fct_speed_test` | 1 row per M-Lab test (download or upload) | incremental `merge`, `unique_key=test_id`, 3-day lookback on `test_date` | `direction`, throughput, min RTT, loss (downloads only; NULL for uploads). Only tests with `is_valid_test` (M-Lab's `IsValidBest`, rebuilt in staging; ADR-0002). FKs: date, local hour, CSD, operator (as of test date) |
 | `fct_network_quality_daily` | date × CSD × operator × time band | incremental `merge` | p50/p90 throughput, p50 RTT, mean loss, test count, `is_low_sample` flag |
 | `fct_tile_performance_quarterly` | quarter × tile × type (fixed/mobile) | incremental `replace_where` on quarter | Device-weighted download, upload, latency. Tile → H3 → CSD |
 | `fct_site_monthly` | month × site | incremental (one partition per extract month) | Site counts by operator and band over time |
@@ -294,16 +294,19 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
     -- Note: Flex consumption issue check known_issue.md
 - [x] `cnp_ingest` package *(done Dec 21, PR #2: `paths.py`, `writer.py`, `landing.py`; 13 tests; smoke test on the real lake)*:
   - shared ADLS writer: Parquet with `_ingested_at`, `_source_uri` and `_run_id` columns, Hive-style partition paths, and a JSON manifest per run written **after** all data files succeed, to `landing/_manifests/<source>/<run_id>.json` (file list, row counts, date range). The manifest is the "extraction complete" signal for Databricks.
-- [ ] M-Lab extractor:
-  - parameterized SQL in `sql/mlab_ndt7_canada.sql`
-  - always filters on the `date` partition column (the view refuses queries without it)
+- [x] M-Lab query design *(done Dec 21; ADR-0002)*: `ndt.ndt7`, both directions in one query, M-Lab's quality flags rebuilt from raw columns, no IPs landed; ≈3.2 GB per day. Final SQL in `DATA_SOURCES.md`.
+- [ ] M-Lab extractor (branch `feat/ingest-mlab`):
+  - laptop login: `gcloud auth application-default login` *(done Dec 21)*; `google-cloud-bigquery` added to the package dependencies
+  - SQL in `sql/mlab_ndt7_canada.sql`, shipped as package data; the date is a query parameter (`@run_date`)
+  - `mlab.py`: **one query per day** (same bytes as monthly chunks, less memory, simpler retries), `maximum_bytes_billed` = 10 GB, `to_arrow(create_bqstorage_client=False)`, then `land_tables()` to `mlab/ndt7/test_date=…/`
   - runs as the `measurement-lab` project
-  - CLI backfill of **12 months in monthly chunks**, run from your laptop
+  - tests with a fake BigQuery client
+  - land one real day and check it (≈111k downloads + ≈81k uploads for 2026-12-01), then the CLI backfill of **12 months** (≈1.2 TB scanned on M-Lab's bill, so run it once), from your laptop
 - [ ] ISED extractor: download `Site_Data_Extract_FX.zip`, compute a SHA-256 hash, skip if unchanged, and land it under `landing/ised/site_data/extract_month=YYYY-MM/`.
 - [ ] **Profile the ISED extract:** row count, candidate natural keys, null rates, duplicate patterns. Write the findings into `DATA_SOURCES.md`.
 - [ ] StatCan: one-off load of the CSD boundary file (convert to WKT with GeoPandas) and population counts.
 - [ ] `pytest` for all three extractors (mocked).
-- [ ] ADR-0001 *Why Azure + Databricks + dbt*. ADR-0002 *Querying M-Lab: ndt7 over ndt7_union (cost vs coverage)* (draft notes in `docs/decisions/0002-mlab-ndt7-over-union.md`). ADR-0006 *Terraform remote state in Azure Storage* (decided Dec 15; write it after the bootstrap works).
+- [ ] ADR-0001 *Why Azure + Databricks + dbt*. ~~ADR-0002~~ *(written Dec 21: source table, quality flags and cost)*. ADR-0006 *Terraform remote state in Azure Storage* (decided Dec 15; write it after the bootstrap works).
 
 **Done when:** `terraform apply` from scratch recreates everything; ADLS holds 12 months of M-Lab Canada tests, the current ISED extract and the CSD geography; tests pass.
 **Career action:** none yet. Keep applying as normal.
@@ -349,6 +352,8 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
   - `.sqlfluff` with the dbt templater
   - `generate_schema_name` macro
 - [ ] Sources with freshness. Staging: `stg_mlab__speed_tests`, `stg_ised__sites`, `stg_statcan__csd`, `stg_statcan__population`.
+  - `stg_mlab__speed_tests`: rename `id` → `test_id`; build `is_complete`, `is_small`, `is_short`, `is_long` from `final_snapshot_bytes` / `test_duration_ms` (limits 8192 bytes, 9 s, 60 s), then `is_valid_test` (M-Lab's `IsValidBest`) and `is_remote_server` (`server_country_code != 'CA'`); see ADR-0002
+  - tests: `accepted_values` on `direction` (`download`, `upload`); `has_both_directions` is always false
 - [ ] Seeds (§4.2). Research the ASN list and the ownership dates yourself, and cite where each came from in the seed's YAML.
 - [ ] Intermediate: `int_geo__csd_h3`, `int_mlab__tests_geocoded`, `int_mlab__tests_localized` (time zones), `int_operators__asn_resolved`.
 - [ ] Snapshot `snp_ised_sites`, using the key found in Week 1.
@@ -397,7 +402,7 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
   - safety net: `dbt source freshness` fails the job if a source hasn't arrived on time
   - email on failure
 - [ ] **Before deploying any Function code: resolve the `AzureWebJobsStorage` known issue** (see §11 and `infra/terraform/KNOWN_ISSUES.md`). Run `terraform init -upgrade` and check whether the azurerm fix (PR #29099; issues #30732, #33211) is released. Then re-run `az functionapp config appsettings list` and confirm there is **no** plain `AzureWebJobsStorage` setting. If not fixed: delete it after apply (option B), or move the Function App to the `azapi` provider (option C, a new tool, so decide together).
-- [ ] Azure Function timers: M-Lab daily (re-pulls the last 3 days), ISED monthly on the 3rd.
+- [ ] Azure Function timers: M-Lab daily, ISED monthly on the 3rd. **First measure how late M-Lab rows arrive** (land the same day on day +1 and day +3 and compare the row counts), then set the re-pull window. Each extra day re-pulled scans another ≈3.2 GB on M-Lab's bill (ADR-0002).
 - [ ] Power BI Desktop report connected to the single-node cluster (import mode, so the cluster can stop after refresh), with 4 pages, one per question. Export PNGs to `reports/`.
 - [ ] `docs/FINDINGS.md`: each question → the answer with real numbers → the caveat → one chart.
 - [ ] ADR-0004 *Peak-hour definition and time zones*.

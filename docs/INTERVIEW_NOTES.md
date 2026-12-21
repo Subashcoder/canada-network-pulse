@@ -53,9 +53,26 @@ Only facts and numbers that actually happened. Add a story when something intere
 - **A:** Listed the live app settings. Found an extra `AzureWebJobsStorage` setting with an **empty account key**, injected by the azurerm provider. The runtime would use it ahead of the identity-based `AzureWebJobsStorage__accountName`. Traced it to open provider issues (#30732, #33211; fix pending in PR #29099), compared the reported workarounds, and documented the trade-offs in `infra/terraform/KNOWN_ISSUES.md`.
 - **R:** Caught weeks before code deployment, instead of as a silently failing timer. A Week 5 gate checks for the fix first, with two fallback options (delete the setting after apply, or the `azapi` provider). *Add the outcome in Week 5.*
 
+## 7. Rebuilding M-Lab's quality filter at 1/13 of the cost
+*Data engineering · data quality · cost measurement · validating shortcuts* (Dec 21, 2026)
+
+- **S:** Raw M-Lab tests include failed, too-short and internal monitoring tests. M-Lab's cleaned views flag these, but querying the view that carries the flags cost **≈42.1 GB per day** for downloads alone, ≈15 TB for a 12-month backfill. The cheap raw table (`ndt.ndt7`) has no flags.
+- **T:** Get the same quality filtering at a cost reasonable for M-Lab's shared quota.
+- **A:**
+  - Read the view's SQL in the BigQuery console. Every flag was computed from raw columns, and two were hard-coded `False`.
+  - Measured each input column with free dry runs. Two were most of the cost: a long string used only for one flag (647 MB/day) and one field from a large nested array (634 MB/day).
+  - Tested cheaper replacements against the exact rules on one day (111,089 tests), with the pass mark (< 0.1% disagreement) set before running. The throughput-based replacements **failed**: one missed 302 of 308 small tests, the other missed all 1,415 incomplete ones. The server-name replacement for the production flag **passed** (0 disagreements).
+  - Kept the exact rule where the shortcut failed. Combined downloads and uploads into one query, so the shared columns are read once.
+  - Computed the IP-based flags inside BigQuery, so no IP address reaches the lake.
+- **R:** **3.2 GB per day for both directions**, about 13× cheaper than the view for downloads alone, with M-Lab's filter rebuilt and every deviation documented in ADR-0002. A shortcut that looked fine would have silently kept bad tests; measuring it first caught that.
+
 ---
 
 ## Smaller points (one-liners)
+
+- **Check the units before comparing numbers:** the BigQuery console says "MB" but means MiB. The same query showed 324 in the console and 340 MB in Python. All recorded figures now come from Python dry runs in exact bytes.
+- **Privacy by design:** client IPs are needed for two quality flags, so the flags are computed inside BigQuery and only the true/false values are landed.
+- **A query's date is a parameter, plus a hard cap:** the extractor passes the date as a BigQuery query parameter and sets `maximum_bytes_billed`, so a query that loses its partition filter fails instead of scanning terabytes.
 
 - **`plan` caught a bad name before anything was created:** Azure container names need 3–63 characters, so `uc` became `uc-managed`.
 - **Server vs client fields:** grouping `server.Network.ASName` returned transit providers (Zayo, GTT, Cogent…), not Canadian ISPs. The user's ISP is in `client.Network.*`. Some Canadian clients test against overseas servers. *To check: share of tests, and whether to flag them (`is_remote_server`).*
