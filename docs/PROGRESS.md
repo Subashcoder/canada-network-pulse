@@ -28,6 +28,7 @@ Resolved:
 - M-Lab service account approval (emailed 2026-12-12, approved 2026-12-15). Its JSON key goes **straight into Key Vault** when the extractor needs it, never into the repo folder.
 
 Watch:
+- **Databricks networking check (NAT gateway / `no_public_ip`) before the workspace `terraform apply`.** The NAT gateway comes with the workspace and bills from creation. See `PROJECT_PLAN.md`, Week 2, first task.
 - Known provider issue on the Flex Function App (`infra/terraform/KNOWN_ISSUES.md` #1). Not blocking now; a **Week 5 gate before deploying Function code**.
 
 ## Session log

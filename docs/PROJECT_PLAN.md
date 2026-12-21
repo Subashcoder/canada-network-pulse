@@ -311,8 +311,14 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
 ### Week 2: Databricks + bronze (Dec 21–27, holiday week)
 **Goal:** every landed file becomes a bronze Delta table, incrementally and idempotently.
 
+- [ ] **Networking and cost check, before writing or applying any workspace Terraform (about 30 min).** The NAT gateway is created *with the workspace*, not when ADLS gets connected, and it bills hourly from creation even if no cluster ever runs. Classic cluster VMs without public IPs send **all** outbound traffic through it (control plane, libraries, ADLS); serverless compute doesn't use it.
+  - do this only after the M-Lab backfill has landed in ADLS, so the 14 free DBU days go to bronze and dbt
+  - read Microsoft's *What's coming* page and the *Secure cluster connectivity* page. Is `enableNoPublicIp = false` (Terraform: `no_public_ip = false`) still accepted for **new** workspaces? Is the Databricks-managed VNet still allowed? Databricks has announced plans to retire both.
+  - if the docs still allow it, review the `terraform plan` with `no_public_ip = false`, then `apply`. A clean `plan` doesn't prove Azure will accept the setting; a rejection would normally show up only during `apply`.
+  - if the docs rule it out, or `apply` rejects it: accept the NAT gateway (about USD 1/day) but keep the workspace **short-lived**. Create it only when the data is ready, do bronze + dbt in about 2 weeks, record the demo, then `terraform destroy`. Recreate it with `terraform apply` for live demos.
+  - record what you found and what you chose in ADR-0005
 - [ ] Terraform the **Azure Databricks workspace**. Use the Trial tier (14 days of free DBUs) if your subscription is still offered it; otherwise use Premium, which Unity Catalog needs. Start it this week so any free period covers Weeks 2–3.
-  - set `custom_parameters { no_public_ip = false }` so Azure doesn't create a **NAT gateway**, which bills about USD 1/day even when idle
+  - if the check above allows it, set `custom_parameters { no_public_ip = false }` so Azure doesn't create a **NAT gateway**, which bills about USD 1/day even when idle
   - after `apply`, open the managed resource group (`databricks-rg-…`) and confirm there is no NAT gateway
   - one single-node all-purpose cluster (e.g. `Standard_DS3_v2`) with **auto-terminate after 15 min**, used for notebooks and dbt
   - ADR-0005 *Keeping Azure Databricks under budget* (NAT gateway, cluster instead of SQL warehouse, paused schedules)
@@ -473,6 +479,7 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
 | No clean natural key in the ISED extract | Composite key + a hash; document it in an ADR. It's a good story either way. |
 | Holiday weeks eat time | Week 2 is deliberately light. Protect the Week 3 MVP by moving README polish to Week 6. |
 | Cost creep | Guardrails in §8. Check Cost Management every 2–3 days in Weeks 2–3, then weekly. |
+| Databricks rejects `no_public_ip = false` (secure cluster connectivity becoming mandatory) | Week 2 networking check before any workspace `apply`. Fallback: a short-lived workspace with the NAT gateway, destroyed after the demo and recreated with Terraform (ADR-0005). |
 | Azure free trial already used (no $200 credit) | Pay-as-you-go with a USD 60 budget and the guardrails in §8. Decided Dec 12. |
 | Hidden idle cost: Databricks NAT gateway (about USD 1/day) | `no_public_ip = false` on the workspace; check the managed resource group after `apply`. |
 | Provider bug: `azurerm_function_app_flex_consumption` injects `AzureWebJobsStorage` with an empty key, which overrides the identity-based `AzureWebJobsStorage__accountName` (found Dec 17, 2026) | Nothing runs until code is deployed. Re-check in Week 5 before deploying code (see the Week 5 task and `infra/terraform/KNOWN_ISSUES.md`). |
