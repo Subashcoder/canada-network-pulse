@@ -292,7 +292,7 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
   - Function App (Python, consumption plan) with Application Insights
   - system-assigned managed identity with *Storage Blob Data Contributor* and *Key Vault Secrets User*
     -- Note: Flex consumption issue check known_issue.md
-- [ ] `cnp_ingest` package:
+- [x] `cnp_ingest` package *(done Dec 21, PR #2: `paths.py`, `writer.py`, `landing.py`; 13 tests; smoke test on the real lake)*:
   - shared ADLS writer: Parquet with `_ingested_at`, `_source_uri` and `_run_id` columns, Hive-style partition paths, and a JSON manifest per run written **after** all data files succeed, to `landing/_manifests/<source>/<run_id>.json` (file list, row counts, date range). The manifest is the "extraction complete" signal for Databricks.
 - [ ] M-Lab extractor:
   - parameterized SQL in `sql/mlab_ndt7_canada.sql`
