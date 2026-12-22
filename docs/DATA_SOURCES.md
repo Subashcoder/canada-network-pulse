@@ -134,7 +134,7 @@ Per-column costs and the replacement-flag test are in ADR-0002.
 
 ---
 
-## 2. ISED Spectrum Licence Site Data (monthly)
+## 2. ISED Spectrum Licence Site Data (refresh not stated; about monthly assumed)
 
 | | |
 |---|---|
@@ -142,10 +142,79 @@ Per-column costs and the replacement-flag test are in ADR-0002.
 | **Download** | https://www.ic.gc.ca/engineering/SMS_TAFL_Files/Site_Data_Extract_FX.zip (terrestrial) |
 | **Field descriptions** | https://ised-isde.canada.ca/site/spectrum-management-system/sites/default/files/documents/Field%20Descriptions%20-%20Descriptions%20des%20champs_0.pdf |
 | **Download page** | https://ised-isde.canada.ca/site/spectrum-management-system/en/download-sms-data (the page showed an extract date of 2026-12-01) |
-| **Refresh** | ISED refreshes the raw extract about monthly. Download on the 3rd of each month and skip it if the SHA-256 hash is unchanged. |
-| **Landing path** | `landing/ised/site_data/extract_month=YYYY-MM/` (keep the original ZIP + extracted CSVs) |
-| **Licence** | Government of Canada open data; check the terms on the download page. |
-| **Week 1 profiling notes** | *(fill in: row count, columns, candidate natural key, duplicates, nulls)* |
+| **Upload format (allowed codes)** | https://ised-isde.canada.ca/site/spectrum-management-system/en/spectrum-management-system-data/text-format-spectrum-licence-site-data-upload · FAQ: `…/faq-spectrum-licence-site-data-upload` |
+| **Refresh** | **Not stated by ISED.** "About monthly" is our assumption; record the `Last-Modified` dates we see. The server sends `Last-Modified` and `ETag`, so check those first (HEAD request) and confirm with a SHA-256 of the ZIP. Skip if unchanged. |
+| **Landing path** | *Proposed, to be decided in the extractor design:* the original ZIP (archive) + Parquet with every column as text (bronze reads this) + a quarantine file for lines that aren't valid CSV. Partition: `extract_month=YYYY-MM` or `extract_date=` from `Last-Modified`. |
+| **Licence** | The download page links only ISED's general terms: https://www.ic.gc.ca/eic/site/icgc.nsf/eng/h_07033.html. Confirm before publishing derived data. |
+| **Not needed** | `Site_Data_Extract_ES.zip` (satellite), `TAFL_*.zip` (radio authorizations, a different licensing system), 6 GHz and white-space CSVs |
+
+### Profile of the 2026-12-01 extract (probed 2026-12-22, laptop, pyarrow)
+
+**The file**
+
+| Measure | Value |
+|---|---|
+| `Last-Modified` / `ETag` | Tue, 01 Dec 2026 05:07:00 GMT / `"4718075-6618b7f0a6500"` |
+| ZIP | 74,547,317 bytes, SHA-256 `77621dfc6df36e2418e1a3d4f3e8fb80b3cfec6f901bcc6ef2ee802ea6784f2a` |
+| Contents | one file, `Site_Data_Extract_FX.csv`, 1,286,649,731 bytes (≈17× the ZIP) |
+| Format | UTF-8 **with BOM**, comma-delimited, every value quoted, header row; 61 columns (as in the PDF) |
+| Lines / rows | 2,202,468 lines = header + 2,202,467 rows (no line breaks inside values) |
+| Valid rows | **2,201,523** (61 fields); **944 invalid** (0.043%): 15 with 62 fields, 899 with 63, 30 with 64 |
+| In memory | 1.42 GB as text in Arrow → the Function version must stream the CSV in batches |
+
+**Invalid rows.** All 944 contain a `"` inside a value (944 rows with quotes = 944 invalid rows). In the example rows (licensee Skysurf Canada Communications Inc., upload 2026-09-10), the `location` address holds commas inside quotes ISED didn't escape (shape `""…, …, ON K4P 1A1""`), so the address splits into 2–4 fields and every later column shifts right. Decision: **don't repair; quarantine** the raw lines, count them in the manifest. Owners of all 944 are still to be checked (from the quarantine file).
+
+**Column names.** snake_case, but 8 end in `*` (`upload_date*`, `subservice_id*`, `licence_category*`, `area_id*`, `area_name*`, `account_number*`, `licensee_name*`, plus the BOM on the first). Rename by removing `*` and the BOM only; keep the original header in the manifest. The names differ from the PDF's labels (e.g. `date_last_changed` = "Date of Last Modification", `physical_id` = "Physical Cell Identification").
+
+**Columns (2,201,523 valid rows; empty string counted as null)**
+
+| Column | Null % | Distinct | Notes |
+|---|---|---|---|
+| `upload_date` | 0.0% | 63 | 2024-11-08 → 2026-11-30: the extract holds each licensee's latest upload since the new format (Nov 2024) |
+| `licence_number` | 0.0% | 5,760 | |
+| `licence_category` | 0.0% | 19 | **names the band**: PCS 839,359 · AWS 256,104 · **3500B 239,377** · MBS 188,167 · 600B 164,154 · BRS 134,640 · AWS-3 131,968 · CELL 106,384 · **3800B 80,839** · AWS-4 19,506 · PCSG 18,596 · RAC 15,043 · … |
+| `subservice_id` | 0.0% | 4 | 872 · 871 · 870 · 876 (4 rows) |
+| `licensee_name` | 0.0% | 51 | Bell Mobility Inc. 1,113,267 · Rogers Communications Canada Inc. 417,598 · TELUS Communications Inc. 318,932 · `Vid□otron lt□e` 81,072 · `Telus □ Regulatory Affairs` 52,569 (accented characters shown as □ by the terminal; exact spelling to read in bronze) · Xplore Inc. 44,228 · Sasktel (AWS/PCS) 24,157 · Saskatchewan Telecommunications 23,176 · FIDO SOLUTIONS INC. 19,976 · Bell Canada 18,981 · Bragg Communications Inc. 17,749 · The Railway Association of Canada 15,043 |
+| `contact_name`, `business_telephone`, `email_address` | 0.0% | 37 / 42 / 38 | named regulatory contacts: **personal data, not needed** |
+| `location` | 0.0% | 68,798 | free-text address, includes junk such as `....`; not used (coordinates are the location) |
+| `station_type` | 0.0% | 1 | always `FX` (36 rows empty): no information |
+| `technology` | 0.0% | 8 | LTE 1,435,460 · 5GNR 514,327 · 5GDSS 163,605 · HSPA 49,162 · GSM 20,308 · Other 18,582 · Wi-Fi 26 · WiMax 17. Spelling differs from the spec (`WI-FI`, `WIMAX`, `OTHER`) |
+| `cell_id` | 0.8% | 696,241 | format `610-56015-140778793`: no `302` country prefix, unlike the spec |
+| `physical_id` | 2.2% | 1,955 | |
+| `province_code` | 0.0% | 13 | ON 1,039,161 · QC 400,278 · AB 206,593 · BC 206,111 · MB 98,834 · … |
+| `latitude` / `longitude` | 0.0% | 52,332 / 51,017 | |
+| `site_type` | 0.0% | 2 | O 1,946,878 · I 254,609 (no `U`) |
+| `structure_type` | 0.0% | 6 | T 1,155,653 · R 567,264 · O 269,829 · P 194,425 · S 11,050 · M 3,266 (no `F`) |
+| `date_last_changed` | 0.0% | 4,908 | 2001-06-26 → 2026-11-30 |
+| `record_id` | 0.0% | 130,360 | **not a key** (≈17 rows per value) |
+| `tx_frequency` / `rx_frequency` | 0.0% | 1,066 / 1,068 | MHz |
+| `tx_power` | 0.0% | 1,019 | PDF says dBm, but values like `6.325`, `.502` look like watts: **unit unclear**, not used |
+| `downlink_allocation` | 0.0% | 18 | 100 · 75 · 0 · 73 …; meaning unverified, not used |
+| antenna beamwidths | 13.5% | | other antenna columns ≤ 0.6% null |
+
+Other columns (radio/antenna models, manufacturers, certification numbers, heights, azimuth, gain, line loss) are ≤ 0.6% null and not needed for the questions.
+
+**Grain.** One row is a sector/antenna/channel, not a site: the same antenna appears once per azimuth (e.g. 70°, 190°, 310°). Counting sites needs distinct coordinates.
+
+**Empty rows.** 36 rows have no `station_type`, `technology`, `site_type` or `structure_type`. Keep them in bronze; staging filters them, with a test that records the count.
+
+**Encoding.** Arrow validates UTF-8 while parsing and read the file without errors. So `Vid□otron` in the Git Bash output is most likely the terminal (Python printing cp1252 to a UTF-8 console), not the data; confirm when reading the names in bronze.
+
+### Where each finding is handled
+
+| Layer | ISED rules |
+|---|---|
+| Landing (extractor) | HEAD + SHA-256 change detection; keep the original ZIP; strip the BOM, remove `*` from names; every column as text; **drop the 3 contact columns** (data minimization; ADR to write); quarantine invalid lines; manifest with `sha256`, `etag`, `last_modified`, original header, `rejected_rows`; stream in batches |
+| Bronze | Auto Loader, as landed |
+| Staging | types, trim and case (`Wi-Fi` → `WI-FI`), drop the 36 empty rows, key tests |
+| Intermediate / marts | licensee → operator (`dim_operator` seed: Bell Mobility + Bell Canada, Rogers + Fido, TELUS × 2, SaskTel × 2; exclude the Railway Association from consumer analysis), licence category → band (seed, cite ISED), coordinates → H3 → CSD, SCD2 snapshot (history starts with our first extract) |
+
+### Still to profile (in Databricks SQL on bronze, Week 2)
+
+- the composite key (candidates: `licence_number + record_id` + `tx_frequency` / `tx_ant_azimuth` / `cell_id`); exact duplicate rows
+- distinct sites by coordinates, overall and for 3500B / 3800B; do all coordinates fall inside Canada?
+- `tx_frequency` ranges per licence category (cross-check the band seed)
+- which licensees the 944 quarantined lines belong to
 
 ---
 
