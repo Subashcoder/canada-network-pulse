@@ -14,7 +14,7 @@ One short file per significant decision: hard to reverse, not obvious, or chosen
 |---|---|---|---|
 | [0001](0001-why-azure-databricks-dbt.md) | Why Azure + Databricks + dbt | Accepted | 1 |
 | [0002](0002-mlab-ndt7-over-union.md) | Querying M-Lab: source table, quality flags and cost | Accepted | 1 |
-| [0003](0003-geography-h3-to-csd.md) | Geography conformance via H3 → CSD | Proposed | 4 |
+| [0003](0003-geography-point-in-polygon.md) | Geography conformance: point-in-polygon to CSD | Accepted | 1 |
 | [0004](0004-peak-hour-and-time-zones.md) | Peak-hour definition and time zones | Proposed | 5 |
 | [0005](0005-databricks-under-budget.md) | Keeping Azure Databricks under budget | Proposed | 2 |
 | [0006](0006-terraform-remote-state.md) | Terraform remote state in Azure Storage | Accepted | 1 |

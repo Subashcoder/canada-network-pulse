@@ -209,7 +209,7 @@ Other columns (radio/antenna models, manufacturers, certification numbers, heigh
 | Landing (extractor) | HEAD + SHA-256 change detection; keep the original ZIP; strip the BOM, remove `*` from names; every column as text; **drop the 3 contact columns** (data minimization; ADR to write); quarantine invalid lines; manifest with `sha256`, `etag`, `last_modified`, original header, `rejected_rows`; stream in batches |
 | Bronze | Auto Loader, as landed |
 | Staging | types, trim and case (`Wi-Fi` → `WI-FI`), drop the 36 empty rows, key tests |
-| Intermediate / marts | licensee → operator (`dim_operator` seed: Bell Mobility + Bell Canada, Rogers + Fido, TELUS × 2, SaskTel × 2; exclude the Railway Association from consumer analysis), licence category → band (seed, cite ISED), coordinates → H3 → CSD, SCD2 snapshot (history starts with our first extract) |
+| Intermediate / marts | licensee → operator (`dim_operator` seed: Bell Mobility + Bell Canada, Rogers + Fido, TELUS × 2, SaskTel × 2; exclude the Railway Association from consumer analysis), licence category → band (seed, cite ISED), coordinates → CSD (point-in-polygon, ADR-0003), SCD2 snapshot (history starts with our first extract) |
 
 ### Still to profile (in Databricks SQL on bronze, Week 2)
 
@@ -255,7 +255,7 @@ Other columns (radio/antenna models, manufacturers, certification numbers, heigh
 |---|---|
 | **What** | Census subdivision (CSD) cartographic boundary file + population and dwelling counts by CSD |
 | **Where** | StatCan "2021 Census – Boundary files" page (CSD, cartographic) and the population/dwelling counts table by CSD |
-| **Processing** | GeoPandas → reproject to WGS84 (EPSG:4326) → WKT → Parquet. Polyfill to H3 res 7 in dbt (`int_geo__csd_h3`). |
+| **Processing** | Landing: shapefile → Parquet, geometry as published (WKB, EPSG:3347, the 54 invalid shapes included). Silver: `make_valid`, then point-in-polygon matching (ADR-0003). No simplification. |
 | **Licence** | Statistics Canada Open Licence |
 | **Landing path** | `landing/statcan/csd_boundaries/`, `landing/statcan/csd_population/` |
 
