@@ -295,7 +295,7 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
 - [x] `cnp_ingest` package *(done Dec 21, PR #2: `paths.py`, `writer.py`, `landing.py`; 13 tests; smoke test on the real lake)*:
   - shared ADLS writer: Parquet with `_ingested_at`, `_source_uri` and `_run_id` columns, Hive-style partition paths, and a JSON manifest per run written **after** all data files succeed, to `landing/_manifests/<source>/<run_id>.json` (file list, row counts, date range). The manifest is the "extraction complete" signal for Databricks.
 - [x] M-Lab query design *(done Dec 21; ADR-0002)*: `ndt.ndt7`, both directions in one query, M-Lab's quality flags rebuilt from raw columns, no IPs landed; ≈3.2 GB per day. Final SQL in `DATA_SOURCES.md`.
-- [ ] M-Lab extractor (branch `feat/ingest-mlab`):
+- [x] M-Lab extractor (branch `feat/ingest-mlab`) *(done Dec 22: 365 days landed, 2025-12-01 → 2026-11-30, 60,654,734 rows, 2.93 GB Parquet; see PROGRESS)*:
   - laptop login: `gcloud auth application-default login` *(done Dec 21)*; `google-cloud-bigquery` added to the package dependencies
   - SQL in `sql/mlab_ndt7_canada.sql`, shipped as package data; the date is a query parameter (`@run_date`)
   - `mlab.py`: **one query per day** (same bytes as monthly chunks, less memory, simpler retries), `maximum_bytes_billed` = 10 GB, `to_arrow(create_bqstorage_client=False)`, then `land_tables()` to `mlab/ndt7/test_date=…/`
@@ -306,7 +306,7 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
 - [ ] **Profile the ISED extract:** row count, candidate natural keys, null rates, duplicate patterns. Write the findings into `DATA_SOURCES.md`.
 - [ ] StatCan: one-off load of the CSD boundary file (convert to WKT with GeoPandas) and population counts.
 - [ ] `pytest` for all three extractors (mocked).
-- [ ] ADR-0001 *Why Azure + Databricks + dbt*. ~~ADR-0002~~ *(written Dec 21: source table, quality flags and cost)*. ADR-0006 *Terraform remote state in Azure Storage* (decided Dec 15; write it after the bootstrap works).
+- [ ] ~~ADR-0001~~ *(written Dec 21)*. ~~ADR-0002~~ *(written Dec 21: source table, quality flags and cost)*. ADR-0006 *Terraform remote state in Azure Storage* (decided Dec 15; write it after the bootstrap works).
 
 **Done when:** `terraform apply` from scratch recreates everything; ADLS holds 12 months of M-Lab Canada tests, the current ISED extract and the CSD geography; tests pass.
 **Career action:** none yet. Keep applying as normal.
