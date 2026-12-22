@@ -26,9 +26,14 @@ def data_path(
     return f"{_check(source)}/{_check(dataset)}/{partition}/{_check(filename)}"
 
 
+def manifest_dir(source: str) -> str:
+    """Return the folder that holds a source's manifests."""
+    return f"_manifests/{_check(source)}"
+
+
 def manifest_path(source: str, run_id: str) -> str:
     """Return the path of a run's manifest."""
-    return f"_manifests/{_check(source)}/{_check(run_id)}.json"
+    return f"{manifest_dir(source)}/{_check(run_id)}.json"
 
 
 def new_run_id(now: datetime | None = None) -> str:

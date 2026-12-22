@@ -33,6 +33,22 @@ def test_manifest_totals_and_range():
     assert manifest["partition_max"] == "2026-12-02"
 
 
+def test_manifest_adds_extra_fields():
+    files = [LandedFile("ised/a.parquet", "2026-12-01", 3)]
+    manifest = build_manifest(
+        "ised", "run-1", "https://x", files, NOW, NOW, extra={"sha256": "abc"}
+    )
+
+    assert manifest["sha256"] == "abc"
+    assert manifest["total_rows"] == 3
+
+
+def test_extra_fields_cannot_replace_standard_ones():
+    files = [LandedFile("ised/a.parquet", "2026-12-01", 3)]
+    with pytest.raises(ValueError):
+        build_manifest("ised", "run-1", "https://x", files, NOW, NOW, extra={"total_rows": 0})
+
+
 def test_manifest_refuses_empty_run():
     with pytest.raises(ValueError):
         build_manifest("mlab", "run-1", "bigquery://ndt7", [], NOW, NOW)

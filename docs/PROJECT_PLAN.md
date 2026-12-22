@@ -302,8 +302,14 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
   - runs as the `measurement-lab` project
   - tests with a fake BigQuery client
   - land one real day and check it (≈111k downloads + ≈81k uploads for 2026-12-01), then the CLI backfill of **12 months** (≈1.2 TB scanned on M-Lab's bill, so run it once), from your laptop
-- [ ] ISED extractor: download `Site_Data_Extract_FX.zip`, compute a SHA-256 hash, skip if unchanged, and land it under `landing/ised/site_data/extract_month=YYYY-MM/`.
-- [ ] **Profile the ISED extract:** row count, candidate natural keys, null rates, duplicate patterns. Write the findings into `DATA_SOURCES.md`.
+- [x] ISED extractor (branch `feat/ingest-ised`, ADR-0008): `ised.py` + `cli.py ised` *(done Dec 22: extract 2026-12-01 landed, 2,201,523 rows + 944 rejected; see PROGRESS)*
+  - HEAD `Site_Data_Extract_FX.zip`; skip if `ETag` + `Last-Modified` match the latest manifest; download; skip if the SHA-256 matches
+  - stream the CSV from inside the ZIP into Parquet (every column as text, BOM and `*` removed from names, contact columns never read)
+  - quarantine invalid CSV rows (contact fields blanked); fail if more than 1% are invalid
+  - land `ised/site_data/extract_date=YYYY-MM-DD/part-0000.parquet` (date from `Last-Modified`), `site_data_rejected/…/rejected.csv`, `site_data_archive/…/Site_Data_Extract_FX.zip`, then the manifest (`etag`, `last_modified`, `sha256`, `rejected_rows`, original header)
+  - `Landing` gains `upload_file`, `list_paths`, `read`; `build_manifest` gains `extra`
+  - tests with a fixture ZIP that reproduces the real quirks; then a local parse of the real file, `--dry-run`, and one real landing (expect 2,201,523 rows, 944 rejected)
+- [x] **Profile the ISED extract** *(done Dec 22 on the laptop: file facts, 944 invalid rows, null rates, value counts; see DATA_SOURCES §2)*. The key, site counts and band checks move to SQL on bronze (Week 2).
 - [ ] StatCan: one-off load of the CSD boundary file (convert to WKT with GeoPandas) and population counts.
 - [ ] `pytest` for all three extractors (mocked).
 - [ ] ~~ADR-0001~~ *(written Dec 21)*. ~~ADR-0002~~ *(written Dec 21: source table, quality flags and cost)*. ADR-0006 *Terraform remote state in Azure Storage* (decided Dec 15; write it after the bootstrap works).

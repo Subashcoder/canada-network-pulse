@@ -78,6 +78,20 @@ Only facts and numbers that actually happened. Add a story when something intere
   - Checked the lake instead of trusting the log: 366 Parquet files (365 days + 1 earlier test day), 2.93 GB, and 366 manifests, exactly one per landed day. So the frozen run never wrote a manifest for 2026-05-19, and the downstream job would never have picked up a half day.
 - **R:** All 365 days landed (60.7 million rows, 0 empty days) with one extra day of scanning instead of a restart (a restart would have re-scanned 170 days, ≈544 GB by the 3.2 GB/day dry-run estimate). The failure was real evidence for two design choices: manifest written last (ADR-0007) and idempotent, overwrite-only paths. Lesson recorded: a resume flag should check the completion marker, not just the data file.
 
+## 9. A government CSV that isn't valid CSV
+*Data engineering · profiling · data quality · privacy · failure recovery* (Dec 22, 2026)
+
+- **S:** ISED publishes every licensed radio site in Canada as one ZIP (74.5 MB) holding a 1.29 GB CSV. The first read with Arrow crashed: "Expected 61 columns, got 63".
+- **T:** Land the extract faithfully for bronze, without losing or corrupting rows silently, without keeping personal contact data, and in a way that a small monthly cloud Function can run.
+- **A:**
+  - Profiled before coding. A row-by-row count found 944 of 2,202,467 rows (0.043%) with 62–64 fields, and exactly 944 rows containing a quote character. A masked view of one bad row showed the cause: an address with commas, wrapped in quotes ISED didn't escape, so every later column shifted right.
+  - Chose to quarantine rather than repair: guessing which commas belong to the address could corrupt data quietly. Bad rows go to a separate file, counted in the manifest; above 1% the run fails, because that would mean the format changed. The limit was set before seeing more data.
+  - Never read the three contact columns (data minimization), and blanked them in quarantined rows.
+  - Measured 1.42 GB in memory for a full read, so the extractor streams the CSV from inside the ZIP in 32 MB batches.
+  - Change detection reads the latest manifest: HEAD request first (ETag, Last-Modified), then SHA-256 of the ZIP.
+  - The first real run failed uploading the ZIP: the SDK sent 74.5 MB as one request and hit a write timeout. Because the manifest is written last, the next run saw "changed" and retried. Fixed by uploading in 4 MiB pieces.
+- **R:** Extract 2026-12-01 landed: 2,201,523 rows (Parquet 67.9 MB from a 1.29 GB CSV) plus 944 quarantined rows, matching the profile exactly. A rerun downloads nothing. Recorded in ADR-0008.
+
 ---
 
 ## Smaller points (one-liners)
