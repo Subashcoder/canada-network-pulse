@@ -148,6 +148,8 @@ Per-column costs and the replacement-flag test are in ADR-0002.
 | **Licence** | The download page links only ISED's general terms: https://www.ic.gc.ca/eic/site/icgc.nsf/eng/h_07033.html. Confirm before publishing derived data. |
 | **Not needed** | `Site_Data_Extract_ES.zip` (satellite), `TAFL_*.zip` (radio authorizations, a different licensing system), 6 GHz and white-space CSVs |
 
+**First landing (2026-12-22, run `20261222T190539Z-1f82e26a`):** extract 2026-12-01 · 2,201,523 rows in `part-0000.parquet` (67,916,618 bytes: about 19× smaller than the CSV and smaller than the ZIP, without the 3 contact columns and with the 3 lineage columns) · 944 rows in `rejected.csv` (549,366 bytes) · ZIP 74,547,317 bytes.
+
 ### Profile of the 2026-12-01 extract (probed 2026-12-22, laptop, pyarrow)
 
 **The file**

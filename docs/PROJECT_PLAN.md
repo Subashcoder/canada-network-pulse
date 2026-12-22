@@ -302,7 +302,7 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
   - runs as the `measurement-lab` project
   - tests with a fake BigQuery client
   - land one real day and check it (≈111k downloads + ≈81k uploads for 2026-12-01), then the CLI backfill of **12 months** (≈1.2 TB scanned on M-Lab's bill, so run it once), from your laptop
-- [ ] ISED extractor (branch `feat/ingest-ised`, ADR-0008): `ised.py` + `cli.py ised`
+- [x] ISED extractor (branch `feat/ingest-ised`, ADR-0008): `ised.py` + `cli.py ised` *(done Dec 22: extract 2026-12-01 landed, 2,201,523 rows + 944 rejected; see PROGRESS)*
   - HEAD `Site_Data_Extract_FX.zip`; skip if `ETag` + `Last-Modified` match the latest manifest; download; skip if the SHA-256 matches
   - stream the CSV from inside the ZIP into Parquet (every column as text, BOM and `*` removed from names, contact columns never read)
   - quarantine invalid CSV rows (contact fields blanked); fail if more than 1% are invalid
