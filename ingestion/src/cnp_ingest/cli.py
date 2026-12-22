@@ -1,7 +1,9 @@
-"""Command line for local backfills.
+"""Command line for local backfills and one-off runs.
 
     python -m cnp_ingest.cli mlab --start 2025-12-01 --end 2026-11-30 --skip-existing
     python -m cnp_ingest.cli mlab --start 2025-12-01 --end 2026-11-30 --dry-run
+    python -m cnp_ingest.cli ised --dry-run
+    python -m cnp_ingest.cli ised
 
 The lake account comes from --account or the CNP_LAKE_ACCOUNT environment variable.
 """
@@ -9,13 +11,15 @@ The lake account comes from --account or the CNP_LAKE_ACCOUNT environment variab
 import argparse
 import os
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from pathlib import Path
 
-from cnp_ingest import mlab
-from cnp_ingest.landing import AdlsLanding, Landing
+from cnp_ingest import ised, mlab
+from cnp_ingest.landing import AdlsLanding, Landing, latest_manifest
 from cnp_ingest.mlab import EmptyDayError, QueryClient
 from cnp_ingest.paths import data_path
 
@@ -78,11 +82,60 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     m.add_argument("--account", default=os.environ.get("CNP_LAKE_ACCOUNT"), help="ADLS account")
     m.add_argument("--skip-existing", action="store_true", help="skip days already landed")
     m.add_argument("--dry-run", action="store_true", help="print the plan; query nothing")
+
+    i = sources.add_parser("ised", help="ISED site data extract, landed only when it changed")
+    i.add_argument("--account", default=os.environ.get("CNP_LAKE_ACCOUNT"), help="ADLS account")
+    i.add_argument("--force", action="store_true", help="land even if unchanged (replay)")
+    i.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="HEAD the file and compare with the last manifest; download and write nothing",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.source == "ised":
+        return run_ised(args)
+    return run_mlab(args)
+
+
+def run_ised(args: argparse.Namespace) -> int:
+    if not args.account:
+        print("No lake account: pass --account or set CNP_LAKE_ACCOUNT.", file=sys.stderr)
+        return 2
+    landing = AdlsLanding(args.account)
+    http = ised.UrllibClient()
+
+    if args.dry_run:
+        remote = http.head(ised.URL)
+        latest = latest_manifest(landing, ised.SOURCE)
+        size = f"{remote.size:,}" if remote.size is not None else "unknown"
+        print(f"ISED extract {remote.extract_date}: {size} bytes, ETag {remote.etag or '(none)'}")
+        if ised.is_unchanged(latest, remote):
+            print("Unchanged since the last landing: a run would download nothing.")
+        else:
+            print("Changed or never landed: a run would download and land it.")
+        return 0
+
+    with tempfile.TemporaryDirectory(prefix="cnp-ised-") as tmp:
+        result = ised.land_extract(http, landing, Path(tmp), force=args.force)
+
+    if result.status == "landed":
+        m = result.manifest
+        print(
+            f"Landed extract {result.remote.extract_date}: {m['total_rows']:,} rows, "
+            f"{m['rejected_rows']:,} rejected, run {m['run_id']}"
+        )
+    elif result.status == "same_content":
+        print("Downloaded, but the content is identical to the last landing (same SHA-256).")
+    else:
+        print(f"Unchanged since the last landing (extract {result.remote.extract_date}).")
+    return 0
+
+
+def run_mlab(args: argparse.Namespace) -> int:
     n_days = len(list(days(args.start, args.end)))
     print(
         f"M-Lab {args.start} -> {args.end}: {n_days} days, "

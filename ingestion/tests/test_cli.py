@@ -1,3 +1,4 @@
+import json
 from datetime import date
 
 import pytest
@@ -95,3 +96,58 @@ def test_dry_run_prints_the_plan_and_connects_to_nothing(monkeypatch, capsys):
 
     assert cli.main(["mlab", "--start", "2026-01-30", "--end", "2026-02-01", "--dry-run"]) == 0
     assert "3 days" in capsys.readouterr().out
+
+
+# --- ised ------------------------------------------------------------------------------------
+
+
+class HeadOnlyHttp:
+    """Answers HEAD; any download is a test failure."""
+
+    def head(self, url):
+        return cli.ised.RemoteFile(
+            etag='"v1"', last_modified="Tue, 01 Dec 2026 05:07:00 GMT", size=74_547_317
+        )
+
+    def download(self, url, dest):
+        raise AssertionError("dry run must not download")
+
+
+class ManifestLanding:
+    """A lake holding at most one ISED manifest; any write is a test failure."""
+
+    def __init__(self, manifest: dict | None = None):
+        self.manifest = manifest
+
+    def list_paths(self, prefix):
+        return [f"{prefix}/20261201T000000Z-aaaaaaaa.json"] if self.manifest else []
+
+    def read(self, path):
+        return json.dumps(self.manifest).encode()
+
+    def write(self, path, data):
+        raise AssertionError("dry run must not write")
+
+
+def run_ised_dry_run(monkeypatch, capsys, manifest):
+    monkeypatch.setattr(cli, "AdlsLanding", lambda account: ManifestLanding(manifest))
+    monkeypatch.setattr(cli.ised, "UrllibClient", HeadOnlyHttp)
+    assert cli.main(["ised", "--account", "acct", "--dry-run"]) == 0
+    return capsys.readouterr().out
+
+
+def test_ised_dry_run_on_an_empty_lake_says_it_would_land(monkeypatch, capsys):
+    out = run_ised_dry_run(monkeypatch, capsys, manifest=None)
+    assert "2026-12-01" in out
+    assert "would download and land" in out
+
+
+def test_ised_dry_run_sees_an_unchanged_extract(monkeypatch, capsys):
+    manifest = {"etag": '"v1"', "last_modified": "Tue, 01 Dec 2026 05:07:00 GMT"}
+    out = run_ised_dry_run(monkeypatch, capsys, manifest)
+    assert "Unchanged" in out
+
+
+def test_ised_without_an_account_stops(monkeypatch, capsys):
+    monkeypatch.delenv("CNP_LAKE_ACCOUNT", raising=False)
+    assert cli.main(["ised", "--account", ""]) == 2
