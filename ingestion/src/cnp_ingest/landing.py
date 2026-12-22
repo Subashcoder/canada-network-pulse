@@ -29,6 +29,9 @@ class Landing(Protocol):
     def read(self, path: str) -> bytes: ...
 
 
+UPLOAD_CHUNK_BYTES = 4 * 2**20
+
+
 class AdlsLanding:
     """The real landing container in ADLS Gen2, reached with Entra ID."""
 
@@ -43,10 +46,19 @@ class AdlsLanding:
         self._file_system.get_file_client(path).upload_data(data, overwrite=True)
 
     def upload_file(self, path: str, local_path: Path) -> None:
-        """Upload from disk in chunks, so a large file never has to sit in memory."""
+        """Upload from disk in small pieces, so a large file never sits in memory.
+
+        The SDK's default piece is 100 MiB, so a 74.5 MB ZIP went up as one request and timed
+        out on a home connection (2026-12-22). 4 MiB pieces are short requests that the SDK
+        retries one by one.
+        """
         with open(local_path, "rb") as f:
             self._file_system.get_file_client(path).upload_data(
-                f, length=Path(local_path).stat().st_size, overwrite=True
+                f,
+                length=Path(local_path).stat().st_size,
+                overwrite=True,
+                chunk_size=UPLOAD_CHUNK_BYTES,
+                max_concurrency=4,
             )
 
     def exists(self, path: str) -> bool:
