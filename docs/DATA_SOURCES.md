@@ -144,7 +144,7 @@ Per-column costs and the replacement-flag test are in ADR-0002.
 | **Download page** | https://ised-isde.canada.ca/site/spectrum-management-system/en/download-sms-data (the page showed an extract date of 2026-12-01) |
 | **Upload format (allowed codes)** | https://ised-isde.canada.ca/site/spectrum-management-system/en/spectrum-management-system-data/text-format-spectrum-licence-site-data-upload · FAQ: `…/faq-spectrum-licence-site-data-upload` |
 | **Refresh** | **Not stated by ISED.** "About monthly" is our assumption; record the `Last-Modified` dates we see. The server sends `Last-Modified` and `ETag`, so check those first (HEAD request) and confirm with a SHA-256 of the ZIP. Skip if unchanged. |
-| **Landing path** | *Proposed, to be decided in the extractor design:* the original ZIP (archive) + Parquet with every column as text (bronze reads this) + a quarantine file for lines that aren't valid CSV. Partition: `extract_month=YYYY-MM` or `extract_date=` from `Last-Modified`. |
+| **Landing path** | (ADR-0008) `ised/site_data/extract_date=YYYY-MM-DD/part-0000.parquet` (bronze reads this; every column as text, no contact columns) · `ised/site_data_rejected/extract_date=…/rejected.csv` (invalid rows, contact fields blanked) · `ised/site_data_archive/extract_date=…/Site_Data_Extract_FX.zip` (the original file). The date comes from the server's `Last-Modified` (UTC). |
 | **Licence** | The download page links only ISED's general terms: https://www.ic.gc.ca/eic/site/icgc.nsf/eng/h_07033.html. Confirm before publishing derived data. |
 | **Not needed** | `Site_Data_Extract_ES.zip` (satellite), `TAFL_*.zip` (radio authorizations, a different licensing system), 6 GHz and white-space CSVs |
 
@@ -164,7 +164,7 @@ Per-column costs and the replacement-flag test are in ADR-0002.
 
 **Invalid rows.** All 944 contain a `"` inside a value (944 rows with quotes = 944 invalid rows). In the example rows (licensee Skysurf Canada Communications Inc., upload 2026-09-10), the `location` address holds commas inside quotes ISED didn't escape (shape `""…, …, ON K4P 1A1""`), so the address splits into 2–4 fields and every later column shifts right. Decision: **don't repair; quarantine** the raw lines, count them in the manifest. Owners of all 944 are still to be checked (from the quarantine file).
 
-**Column names.** snake_case, but 8 end in `*` (`upload_date*`, `subservice_id*`, `licence_category*`, `area_id*`, `area_name*`, `account_number*`, `licensee_name*`, plus the BOM on the first). Rename by removing `*` and the BOM only; keep the original header in the manifest. The names differ from the PDF's labels (e.g. `date_last_changed` = "Date of Last Modification", `physical_id` = "Physical Cell Identification").
+**Column names.** snake_case, but 7 end in `*` (`upload_date*`, `subservice_id*`, `licence_category*`, `area_id*`, `area_name*`, `account_number*`, `licensee_name*`), and the file starts with a BOM. Rename by removing `*` and the BOM only; keep the original header in the manifest. The names differ from the PDF's labels (e.g. `date_last_changed` = "Date of Last Modification", `physical_id` = "Physical Cell Identification").
 
 **Columns (2,201,523 valid rows; empty string counted as null)**
 

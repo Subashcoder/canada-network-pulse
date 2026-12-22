@@ -19,6 +19,7 @@ One short file per significant decision: hard to reverse, not obvious, or chosen
 | [0005](0005-databricks-under-budget.md) | Keeping Azure Databricks under budget | Proposed | 2 |
 | [0006](0006-terraform-remote-state.md) | Terraform remote state in Azure Storage | Accepted | 1 |
 | [0007](0007-event-driven-orchestration.md) | Event-driven orchestration: manifest marker + file arrival trigger | Proposed | 5 |
+| [0008](0008-ised-landing.md) | Landing ISED site data: change detection, invalid rows and contact data | Accepted | 1 |
 
 ## Template
 
