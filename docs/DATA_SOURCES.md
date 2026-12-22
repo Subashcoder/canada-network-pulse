@@ -21,8 +21,13 @@ Details checked Dec 10, 2026. Re-check each source when you start work on it: UR
 | **Caveat: fixed vs mobile mixed** | Operators selling both fixed and mobile often use the same ASN, and client IPs are anonymized, so a row usually can't be labelled fixed or mobile. `raw.*.ClientMetadata` may identify the client app/platform: check real values before relying on it. Verify any operator-specific mobile ASNs when building the ASN seed. For a clean mobile view, use Ookla `type=mobile` tiles. |
 | **Caveat: whole path measured** | A result includes the user's Wi-Fi, router and device (fixed) or radio conditions (mobile), not only the operator's network. Treat it as user-experienced quality; don't attribute the full gap vs. claimed speeds to the operator. |
 | **Caveat: self-selection** | People often test when the connection feels slow, so results lean worse than typical experience, and rural CSDs may have few tests (`is_low_sample` flag). |
-| **Landing path** | `landing/mlab/ndt7/test_date=YYYY-MM-DD/part-0000.parquet` |
-| **Refresh** | Daily timer re-pulls the last 3 days (late-arriving rows). dbt merges on `test_id`. |
+| **Caveat: no upload loss** | M-Lab's views set `LossRate` to NULL for upload tests (the receiver can't tell loss from reordering), but the raw `ndt7` table fills it in (all 81,452 uploads on 2026-12-01). Staging sets it to NULL for uploads. Packet loss is a download-only KPI. |
+| **Profiling (2026-12-01)** | 192,541 tests: 111,089 downloads, 81,452 uploads; `id` unique; no row has both directions; 2,080 tests with no final snapshot (1,415 downloads = 1.3%, 665 uploads = 0.8%), dropped by `is_valid_test`. 9.1 MB of Parquet per day. |
+| **Quality flags** | The raw `ndt7` table has no `filter` struct. We rebuild M-Lab's flags from raw columns; see "Quality flags" below and ADR-0002. |
+| **Privacy** | Client IPs are read inside BigQuery only to compute `is_oam` / `is_rfc1918`. No IP address is landed. |
+| **Landing path** | `landing/mlab/ndt7/test_date=YYYY-MM-DD/part-0000.parquet` (the folder is `test_date=`, not `date=`, because the Parquet already has a `date` column) |
+| **Cost** | ≈3.2 GB scanned per day (Python dry run, Dec 21); ≈1.2 TB for the 12-month backfill. One query per day. |
+| **Refresh** | Daily timer re-pulls recent days (late-arriving rows); each re-pulled day costs another ≈3.2 GB. *To do: measure how late rows really arrive before fixing the window (planned: 3 days).* dbt merges on `test_id`. |
 
 ### Schema
 
@@ -30,42 +35,98 @@ Full field list (field_path, data_type, description) saved to [`mlab_schema.csv`
 
 All starter-query columns confirmed in the schema on Dec 12, 2026: `id` (STRING), `client.Geo.City` (STRING), `client.Geo.Latitude` / `client.Geo.Longitude` (FLOAT64), `client.Geo.Subdivision1Name` (STRING), `server.Site` (STRING), plus the `a.*`, `client.Network.*` and `date` fields. `ndt.ndt7` also has the `a` summary struct.
 
-### Starter query
+### Extractor query (final, Dec 21, 2026)
+
+Goes into `ingestion/src/cnp_ingest/sql/mlab_ndt7_canada.sql`. One row per test, both directions. Flag logic copied from `measurement-lab.ndt_intermediate.extended_ndt7_downloads` and `extended_ndt7_uploads` (read Dec 21); the changes are explained in ADR-0002.
 
 ```sql
--- ingestion/src/cnp_ingest/sql/mlab_ndt7_canada.sql
 SELECT
-  id                              AS test_id,
-  date                            AS test_date,
-  a.TestTime                      AS test_ts_utc,
-  a.MeanThroughputMbps            AS throughput_mbps,
-  a.MinRTT                        AS min_rtt_ms,
-  a.LossRate                      AS loss_rate,
-  client.Network.ASNumber         AS client_asn,
-  client.Network.ASName           AS client_as_name,
-  client.Geo.Region               AS client_region,
-  client.Geo.City                 AS client_city,
-  client.Geo.Latitude             AS client_lat,
-  client.Geo.Longitude            AS client_lon,
-  server.Site                     AS server_site
+  id,
+  date,
+  IF(raw.Download.UUID IS NOT NULL, 'download', 'upload')        AS direction,
+  raw.Download.UUID IS NOT NULL AND raw.Upload.UUID IS NOT NULL  AS has_both_directions,
+  a.TestTime                        AS test_time,
+  a.MeanThroughputMbps              AS mean_throughput_mbps,
+  a.MinRTT                          AS min_rtt_ms,
+  a.LossRate                        AS loss_rate,          -- NULL / not meaningful for uploads
+  client.Network.ASNumber           AS client_asn,
+  client.Network.ASName             AS client_as_name,
+  client.Geo.Subdivision1ISOCode    AS client_province_code,
+  client.Geo.City                   AS client_city,
+  client.Geo.Latitude               AS client_latitude,
+  client.Geo.Longitude              AS client_longitude,
+  server.Site                       AS server_site,
+  server.Geo.CountryCode            AS server_country_code,
+  -- Filter inputs
+  IF(raw.Download.UUID IS NOT NULL,
+     TIMESTAMP_DIFF(raw.Download.EndTime, raw.Download.StartTime, MILLISECOND),
+     TIMESTAMP_DIFF(raw.Upload.EndTime,   raw.Upload.StartTime,   MILLISECOND)) AS test_duration_ms,
+  IF(raw.Download.UUID IS NOT NULL,
+     (SELECT m.TCPInfo.BytesAcked    FROM UNNEST(raw.Download.ServerMeasurements) AS m
+        WITH OFFSET AS o ORDER BY o DESC LIMIT 1),
+     (SELECT m.TCPInfo.BytesReceived FROM UNNEST(raw.Upload.ServerMeasurements)   AS m
+        WITH OFFSET AS o ORDER BY o DESC LIMIT 1))                             AS final_snapshot_bytes,
+  raw.Download.UUID IS NOT NULL
+    AND 'early_exit' IN (SELECT cm.Name FROM UNNEST(raw.Download.ClientMetadata) AS cm) AS is_early_exit,
+  raw.ClientIP IN ('35.193.254.117', '35.225.75.192', '35.192.37.249', '23.228.128.99',
+                   '2605:a601:f1ff:fffe::99', '45.56.98.222', '2600:3c03::f03c:91ff:fe33:819',
+                   '35.202.153.90', '35.188.150.110')                          AS is_oam,
+  (   NET.IP_TRUNC(NET.SAFE_IP_FROM_STRING(raw.ClientIP), 8)  = NET.IP_FROM_STRING('10.0.0.0')
+   OR NET.IP_TRUNC(NET.SAFE_IP_FROM_STRING(raw.ClientIP), 12) = NET.IP_FROM_STRING('172.16.0.0')
+   OR NET.IP_TRUNC(NET.SAFE_IP_FROM_STRING(raw.ClientIP), 16) = NET.IP_FROM_STRING('192.168.0.0')
+  )                                                                            AS is_rfc1918,
+  REGEXP_CONTAINS(CONCAT(server.Machine, '-', server.Site),
+                  'mlab[1-3]-[a-z][a-z][a-z][0-9][0-9]')                       AS is_production
 FROM `measurement-lab.ndt.ndt7`
-WHERE date BETWEEN @start_date AND @end_date   -- required partition filter
+WHERE date = @run_date                       -- required partition filter, passed as a query parameter
   AND client.Geo.CountryCode = 'CA'
+  AND (   raw.Download.UUID NOT IN ('', 'ERROR_DISCOVERING_UUID')
+       OR raw.Upload.UUID   NOT IN ('', 'ERROR_DISCOVERING_UUID'))
 ```
 
-### Source comparison: `ndt7_union` vs `ndt7` (run Dec 12, 2026; date = 2026-12-01, CountryCode = 'CA')
+`NULL NOT IN (...)` evaluates to NULL, so the WHERE already drops rows with a NULL UUID.
+
+### Quality flags
+
+M-Lab's unified views keep a test only if `IsValidBest` is true (definition in `ndt.unified_downloads`). Here is how each flag maps to what we land:
+
+| M-Lab flag | M-Lab's rule | Our column | Rule applied in |
+|---|---|---|---|
+| `IsComplete` | final snapshot exists | `final_snapshot_bytes IS NOT NULL` | staging |
+| `IsSmall` | final `BytesAcked` (download) / `BytesReceived` (upload) < 8192 | `final_snapshot_bytes` | staging |
+| `IsShort` / `IsLong` | duration < 9 s / > 60 s | `test_duration_ms` | staging |
+| `IsEarlyExit` | `"early_exit"` in download `ClientMetadata`; `False` for uploads | `is_early_exit` | SQL |
+| `IsOAM` | client IP in M-Lab's list of test IPs | `is_oam` | SQL |
+| `_IsRFC1918` | private client IP | `is_rfc1918` | SQL |
+| `IsProduction` | regex on `parser.ArchiveURL` | `is_production` (same regex on `server.Machine-server.Site`) | SQL |
+| `IsError`, `IsPlatformAnomaly` | hard-coded `False` | — | — |
+
+### Cost measurements
+
+**Dec 12 (console, MiB/GiB; date = 2026-12-01, CountryCode = 'CA')**
 
 | | `ndt.ndt7_union` | `ndt.ndt7` |
 |---|---|---|
 | CA rows | 196,731 | 192,541 |
 | Distinct `id` | 196,731 (no duplicates, no NULLs) | 192,541 (no duplicates, no NULLs) |
-| Bytes, full starter query | 39.09 GB (actual run) | *TODO: dry-run with `a.*` included* |
-| Bytes, full query without `a.*` | — | 617.87 MB (dry run) |
-| Bytes, `date`, `id`, `CountryCode` only | 38.66 GB (dry run) | 324 MB (dry run) |
+| Bytes, 13-column starter query | 39.09 GiB (actual run) | — |
+| Bytes, starter query without `a.*` | — | 617.87 MiB (dry run) |
+| Bytes, `date`, `id`, `CountryCode` only | 38.66 GiB (dry run) | 324 MiB (dry run) |
 
 - `ndt7` has **4,190 fewer CA rows (≈2.1%)**: the host-managed data that only the union view includes.
-- `ndt7_union` scans **≈39 GB per day whatever columns you select**; `ndt7` scans hundreds of MB (≈120× less for the same columns). Selecting fewer columns barely changes the union's cost.
-- Cause of the union's cost: *TODO: check the view definition (`INFORMATION_SCHEMA.VIEWS`) and the job's execution details.*
+- `ndt7_union` scans **≈39 GiB per day whatever columns you select**; `ndt7` scans hundreds of MiB (≈120× less for the same columns).
+
+**Dec 21 (same day and filter)**
+
+| Query | Bytes per day |
+|---|---|
+| `ndt7`, 14 columns (console) | 969.38 MiB |
+| `ndt7`, 14 columns + `is_download` (console) | 998.57 MiB |
+| `ndt_intermediate.extended_ndt7_downloads`, 14 columns + 10 flags (console) | 39.21 GiB ≈ 42.1 GB |
+| `ndt7` downloads, 14 columns + exact flag inputs (Python) | 2,987.9 MB |
+| **Final extractor query, both directions (Python)** | **3.2 GB** |
+
+Per-column costs and the replacement-flag test are in ADR-0002.
 
 ### Primary key
 

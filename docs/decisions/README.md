@@ -12,8 +12,8 @@ One short file per significant decision: hard to reverse, not obvious, or chosen
 
 | # | Decision | Status | Week |
 |---|---|---|---|
-| [0001](0001-why-azure-databricks-dbt.md) | Why Azure + Databricks + dbt | Proposed | 1 |
-| [0002](0002-mlab-ndt7-over-union.md) | Querying M-Lab: `ndt7` over `ndt7_union` (cost vs coverage) | Draft | 1 |
+| [0001](0001-why-azure-databricks-dbt.md) | Why Azure + Databricks + dbt | Accepted | 1 |
+| [0002](0002-mlab-ndt7-over-union.md) | Querying M-Lab: source table, quality flags and cost | Accepted | 1 |
 | [0003](0003-geography-h3-to-csd.md) | Geography conformance via H3 → CSD | Proposed | 4 |
 | [0004](0004-peak-hour-and-time-zones.md) | Peak-hour definition and time zones | Proposed | 5 |
 | [0005](0005-databricks-under-budget.md) | Keeping Azure Databricks under budget | Proposed | 2 |

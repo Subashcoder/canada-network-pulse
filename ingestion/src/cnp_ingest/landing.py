@@ -18,6 +18,8 @@ class Landing(Protocol):
 
     def write(self, path: str, data: bytes) -> None: ...
 
+    def exists(self, path: str) -> bool: ...
+
 
 class AdlsLanding:
     """The real landing container in ADLS Gen2, reached with Entra ID."""
@@ -31,6 +33,9 @@ class AdlsLanding:
 
     def write(self, path: str, data: bytes) -> None:
         self._file_system.get_file_client(path).upload_data(data, overwrite=True)
+
+    def exists(self, path: str) -> bool:
+        return self._file_system.get_file_client(path).exists()
 
 
 def land_tables(
