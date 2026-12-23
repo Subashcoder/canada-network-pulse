@@ -92,6 +92,20 @@ Only facts and numbers that actually happened. Add a story when something intere
   - The first real run failed uploading the ZIP: the SDK sent 74.5 MB as one request and hit a write timeout. Because the manifest is written last, the next run saw "changed" and retried. Fixed by uploading in 4 MiB pieces.
 - **R:** Extract 2026-12-01 landed: 2,201,523 rows (Parquet 67.9 MB from a 1.29 GB CSV) plus 944 quarantined rows, matching the profile exactly. A rerun downloads nothing. Recorded in ADR-0008.
 
+## 10. A pass mark set before measuring, and what we did when it failed
+*Geospatial · data modelling · experimental discipline · design decisions* (Dec 22, 2026)
+
+- **S:** Every source (speed tests, cell sites, Ookla tiles, broadband hexagons) had to be matched to a 2021 census subdivision (CSD). The plan was an H3 polyfill: turn each CSD polygon into H3 resolution 7 cells, then look up each point's cell. StatCan's boundary file has 19,580,418 vertices (one CSD alone has 3,545,024), so the polyfill needed simplified shapes.
+- **T:** Pick a simplification tolerance that doesn't distort any CSD, and decide how to judge "doesn't distort" before seeing the results.
+- **A:**
+  - Wrote the pass mark first: the largest tolerance where every CSD's area changes by less than 0.5%, with no empty or invalid shapes.
+  - Probed 25, 50, 100 and 250 m on the laptop (12–16 minutes per pass). The total area barely moved (−0.0027% at 25 m), but the worst single CSD changed 13.153% at 25 m and 79% at 250 m. The smallest CSD is 0.0034 km² (roughly 60 m across if it were square), so even 25 m reshapes it.
+  - Didn't loosen the pass mark to make a tolerance pass. Asked instead what the shapes were for: assigning a point to a CSD. Area change was the wrong measure for that, and the method itself had a gap: a CSD smaller than one H3 cell (~5.16 km²) can get no cell at all.
+  - Switched to point-in-polygon: match each point (or tile/hexagon centre) to the CSD it falls in, against full-detail shapes, matching each distinct coordinate once. Kept H3 for maps only.
+  - Kept bronze as published (invalid shapes included, original projection) and moved fixing the shapes (`make_valid`) to silver.
+  - Applied the same rule to the analysis unit: choose CSD / census division / province from test counts, site counts and area, before looking at any speed figures (avoids the modifiable areal unit problem).
+- **R:** ADR-0003 accepted with the measured evidence. The boundary file landed as published with no simplification step (5,161 CSDs; parsing takes 4 seconds instead of 12–16 minutes per simplification pass), and a whole class of edge cases (tiny CSDs with no cell, a fallback rule, simplification checks) disappeared from the plan.
+
 ---
 
 ## Smaller points (one-liners)
