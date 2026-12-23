@@ -310,8 +310,8 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
   - `Landing` gains `upload_file`, `list_paths`, `read`; `build_manifest` gains `extra`
   - tests with a fixture ZIP that reproduces the real quirks; then a local parse of the real file, `--dry-run`, and one real landing (expect 2,201,523 rows, 944 rejected)
 - [x] **Profile the ISED extract** *(done Dec 22 on the laptop: file facts, 944 invalid rows, null rates, value counts; see DATA_SOURCES §2)*. The key, site counts and band checks move to SQL on bronze (Week 2).
-- [ ] StatCan: one-off load of the CSD boundary file (as published: geometry as WKB in EPSG:3347, invalid shapes included; ADR-0003) and population estimates (table 17-10-0155-01, all years 2001–2025; 2025 chosen in staging).
-- [ ] `pytest` for all three extractors (mocked).
+- [x] StatCan: one-off load of the CSD boundary file (as published: geometry as WKB in EPSG:3347, invalid shapes included; ADR-0003) and population estimates (table 17-10-0155-01, all years 2001–2025; 2025 chosen in staging). *(done Dec 22: `statcan.py` + `cli.py statcan` from local files; 5,161 CSDs and 130,025 population rows landed; see PROGRESS)*
+- [x] `pytest` for all three extractors (mocked). *(done Dec 22: M-Lab, ISED, StatCan; 65 tests)*
 - [ ] ~~ADR-0001~~ *(written Dec 21)*. ~~ADR-0002~~ *(written Dec 21: source table, quality flags and cost)*. ADR-0006 *Terraform remote state in Azure Storage* (decided Dec 15; write it after the bootstrap works).
 
 **Done when:** `terraform apply` from scratch recreates everything; ADLS holds 12 months of M-Lab Canada tests, the current ISED extract and the CSD geography; tests pass.

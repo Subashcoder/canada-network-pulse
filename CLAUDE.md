@@ -93,6 +93,7 @@ terraform plan                      # after apply: expect "No changes" (drift ch
 # ingestion
 python -m cnp_ingest.cli mlab --start 2025-12-01 --end 2025-12-31
 python -m cnp_ingest.cli ised --dry-run       # then without --dry-run; lands only if changed
+python -m cnp_ingest.cli statcan --boundaries "<boundary ZIP>" --population "<table ZIP>" --dry-run   # needs: pip install -e "ingestion[geo]"
 pytest ingestion/tests
 
 # databricks

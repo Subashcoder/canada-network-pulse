@@ -15,6 +15,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+geo = [
+  "pyogrio",  # reads the StatCan shapefile into Arrow (GDAL wheels); CLI only, not the Functions
+]
 dev = [
   "pytest",
   "ruff",

@@ -151,3 +151,45 @@ def test_ised_dry_run_sees_an_unchanged_extract(monkeypatch, capsys):
 def test_ised_without_an_account_stops(monkeypatch, capsys):
     monkeypatch.delenv("CNP_LAKE_ACCOUNT", raising=False)
     assert cli.main(["ised", "--account", ""]) == 2
+
+
+# --- statcan ---------------------------------------------------------------------------------
+
+
+def test_statcan_without_files_stops(capsys):
+    assert cli.main(["statcan", "--account", "acct"]) == 2
+    assert "--boundaries" in capsys.readouterr().err
+
+
+def test_statcan_with_a_missing_file_stops(tmp_path, capsys):
+    missing = tmp_path / "nope.zip"
+    assert cli.main(["statcan", "--account", "acct", "--population", str(missing)]) == 2
+    assert "No such file" in capsys.readouterr().err
+
+
+def run_statcan_dry_run(monkeypatch, capsys, tmp_path, manifest_for):
+    """`manifest_for(sha)` returns the one manifest the lake holds, or None."""
+    zip_path = tmp_path / "17100155-eng.zip"
+    zip_path.write_bytes(b"pretend zip")
+    sha = cli.ised.sha256_file(zip_path)
+    lake = ManifestLanding(manifest_for(sha))
+    monkeypatch.setattr(cli, "AdlsLanding", lambda account: lake)
+    argv = ["statcan", "--account", "acct", "--population", str(zip_path), "--dry-run"]
+    assert cli.main(argv) == 0
+    return capsys.readouterr().out
+
+
+def test_statcan_dry_run_on_an_empty_lake_says_it_would_land(monkeypatch, capsys, tmp_path):
+    out = run_statcan_dry_run(monkeypatch, capsys, tmp_path, lambda sha: None)
+    assert "csd_population" in out
+    assert "would land" in out
+
+
+def test_statcan_dry_run_sees_a_file_landed_before(monkeypatch, capsys, tmp_path):
+    out = run_statcan_dry_run(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        lambda sha: {"dataset": "csd_population", "sha256": sha},
+    )
+    assert "already landed" in out
