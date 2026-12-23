@@ -128,11 +128,11 @@ flowchart LR
 ### 4.1 The hard parts (these become your interview stories)
 
 1. **Four grains in one model:** per-test (daily), per-site (monthly snapshot), per-tile (quarterly) and per-hexagon (yearly). Each fact stays at its own grain, marts join at a shared grain (CSD × period), and nothing is double-counted.
-2. **Geography conformance:** the sources mix points (tests, sites), Ookla's ~610 m square tiles and ISED's ~25 km² hexagons. The approach:
-   - polyfill each CSD polygon to H3 cells (resolution 7) with Databricks `h3_polyfillash3`
-   - map each point or centroid to an H3 cell with `h3_longlatash3`
-   - look up the CSD for that cell
-   - Edge cases: tiny CSDs that get no cell (needs a fallback rule), and the coast.
+2. **Geography conformance** (ADR-0003): the sources mix points (tests, sites), Ookla's ~610 m square tiles and ISED's ~25 km² hexagons. The approach:
+   - fix the CSD shapes in silver (`make_valid`; no simplification)
+   - match each distinct point, or tile/hexagon centre, to the CSD polygon it falls in (point-in-polygon)
+   - H3 is for display only (hexagon maps), not for assigning CSDs
+   - Edge cases: points that match no CSD (water, the coast), points on a border, hexagons that straddle CSDs.
 3. **Operator entity resolution with SCD2 history:**
    - M-Lab gives ASNs and AS names, ISED gives licensee legal names, and OpenCelliD gives MNCs.
    - All of them map to one `dim_operator` with parent-company history (Shaw → Rogers, Freedom → Vidéotron, both 2023).
@@ -168,7 +168,7 @@ flowchart LR
 |---|---|---|---|
 | `fct_speed_test` | 1 row per M-Lab test (download or upload) | incremental `merge`, `unique_key=test_id`, 3-day lookback on `test_date` | `direction`, throughput, min RTT, loss (downloads only; NULL for uploads). Only tests with `is_valid_test` (M-Lab's `IsValidBest`, rebuilt in staging; ADR-0002). FKs: date, local hour, CSD, operator (as of test date) |
 | `fct_network_quality_daily` | date × CSD × operator × time band | incremental `merge` | p50/p90 throughput, p50 RTT, mean loss, test count, `is_low_sample` flag |
-| `fct_tile_performance_quarterly` | quarter × tile × type (fixed/mobile) | incremental `replace_where` on quarter | Device-weighted download, upload, latency. Tile → H3 → CSD |
+| `fct_tile_performance_quarterly` | quarter × tile × type (fixed/mobile) | incremental `replace_where` on quarter | Device-weighted download, upload, latency. Tile centre → CSD (point-in-polygon) |
 | `fct_site_monthly` | month × site | incremental (one partition per extract month) | Site counts by operator and band over time |
 | `fct_coverage_hex` | hexagon × speed marker | table | Claimed availability (5/1 … 50/10) |
 
@@ -193,7 +193,7 @@ flowchart LR
 |---|---|
 | Generic | `unique` + `not_null` on every primary key; `relationships` on every fact FK; `accepted_values` on time band, tile type, speed markers |
 | dbt-expectations | Throughput between 0 and 10,000 Mbps; RTT > 0; latitude/longitude inside Canada's bounding box; row count of each daily partition within an expected range |
-| Singular (`tests/`) | No missing days in `fct_speed_test` after the backfill start; share of unmapped ASNs under 5% (`warn`) and under 15% (`error`); month-over-month site count change of no more than ±10% (catches a broken extract); every CSD has ≥1 H3 cell or a fallback |
+| Singular (`tests/`) | No missing days in `fct_speed_test` after the backfill start; share of unmapped ASNs under 5% (`warn`) and under 15% (`error`); month-over-month site count change of no more than ±10% (catches a broken extract); each distinct coordinate maps to at most one CSD; share of points matching no CSD under a limit set after the first count (`warn`) |
 | Source freshness | M-Lab: warn at 48 h, error at 96 h. ISED: warn at 40 days |
 | Unit tests (dbt 1.8+) | UTC → local peak-hour logic, including Newfoundland and Saskatchewan; ASN → operator resolution at a date before and after an ownership change |
 | Contracts | All `mart_*` models plus `fct_speed_test` |
@@ -237,7 +237,7 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
 │   ├── dbt_project.yml  packages.yml  profiles.example.yml  selectors.yml
 │   ├── models/
 │   │   ├── staging/      mlab/  ised/  ookla/  nbd/  statcan/      # _<src>__sources.yml, stg_<src>__<entity>.sql
-│   │   ├── intermediate/ geo/  operators/  network/                 # int_geo__csd_h3, int_mlab__tests_geocoded, ...
+│   │   ├── intermediate/ geo/  operators/  network/                 # int_geo__csd_shapes, int_mlab__tests_geocoded, ...
 │   │   └── marts/        core/  network_quality/  coverage/         # dim_*, fct_*, mart_*
 │   ├── snapshots/  snp_ised_sites.yml
 │   ├── seeds/      operator_history.csv  operator_asn_map.csv  operator_licensee_map.csv  frequency_bands.csv  province_timezones.csv
@@ -310,8 +310,8 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
   - `Landing` gains `upload_file`, `list_paths`, `read`; `build_manifest` gains `extra`
   - tests with a fixture ZIP that reproduces the real quirks; then a local parse of the real file, `--dry-run`, and one real landing (expect 2,201,523 rows, 944 rejected)
 - [x] **Profile the ISED extract** *(done Dec 22 on the laptop: file facts, 944 invalid rows, null rates, value counts; see DATA_SOURCES §2)*. The key, site counts and band checks move to SQL on bronze (Week 2).
-- [ ] StatCan: one-off load of the CSD boundary file (convert to WKT with GeoPandas) and population counts.
-- [ ] `pytest` for all three extractors (mocked).
+- [x] StatCan: one-off load of the CSD boundary file (as published: geometry as WKB in EPSG:3347, invalid shapes included; ADR-0003) and population estimates (table 17-10-0155-01, all years 2001–2025; 2025 chosen in staging). *(done Dec 22: `statcan.py` + `cli.py statcan` from local files; 5,161 CSDs and 130,025 population rows landed; see PROGRESS)*
+- [x] `pytest` for all three extractors (mocked). *(done Dec 22: M-Lab, ISED, StatCan; 65 tests)*
 - [ ] ~~ADR-0001~~ *(written Dec 21)*. ~~ADR-0002~~ *(written Dec 21: source table, quality flags and cost)*. ADR-0006 *Terraform remote state in Azure Storage* (decided Dec 15; write it after the bootstrap works).
 
 **Done when:** `terraform apply` from scratch recreates everything; ADLS holds 12 months of M-Lab Canada tests, the current ISED extract and the CSD geography; tests pass.
@@ -361,7 +361,7 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
   - `stg_mlab__speed_tests`: rename `id` → `test_id`; build `is_complete`, `is_small`, `is_short`, `is_long` from `final_snapshot_bytes` / `test_duration_ms` (limits 8192 bytes, 9 s, 60 s), then `is_valid_test` (M-Lab's `IsValidBest`) and `is_remote_server` (`server_country_code != 'CA'`); set `loss_rate` to NULL for uploads (the raw table fills it in, but M-Lab says it isn't meaningful); see ADR-0002
   - tests: `accepted_values` on `direction` (`download`, `upload`); `has_both_directions` is always false
 - [ ] Seeds (§4.2). Research the ASN list and the ownership dates yourself, and cite where each came from in the seed's YAML.
-- [ ] Intermediate: `int_geo__csd_h3`, `int_mlab__tests_geocoded`, `int_mlab__tests_localized` (time zones), `int_operators__asn_resolved`.
+- [ ] Intermediate: `int_geo__csd_shapes` (`make_valid`; check the runtime's spatial functions or use Shapely in a dbt Python model), `int_mlab__tests_geocoded`, `int_mlab__tests_localized` (time zones), `int_operators__asn_resolved`.
 - [ ] Snapshot `snp_ised_sites`, using the key found in Week 1.
 - [ ] Core marts: all dimensions in §4.3, plus `fct_speed_test` and `fct_network_quality_daily`.
 - [ ] Tests from §4.7 for these models, including the two unit tests.
@@ -388,12 +388,12 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
 - [ ] Bronze for Ookla, filtered to Canada's bounding box early to cut volume, and for the NBD files.
 - [ ] dbt models:
   - `stg_ookla__tiles` and `stg_nbd__coverage_hex`
-  - `int_ookla__tiles_geocoded` (tile centroid → H3 → CSD)
+  - `int_ookla__tiles_geocoded` (tile centre → CSD, point-in-polygon)
   - `fct_tile_performance_quarterly` (`replace_where` on quarter)
   - `fct_coverage_hex`
   - `fct_site_monthly`
 - [ ] Tests for all of the above.
-- [ ] ADR-0003 *Geography conformance via H3 → CSD*.
+- [ ] ~~ADR-0003~~ *(decided Dec 22: point-in-polygon to CSD)*. Decide NBD hexagon centre vs area-weighted overlay when profiling NBD.
 
 **Done when:** every source shows in the lineage graph and `dbt build` is green.
 
@@ -506,7 +506,7 @@ Analytics_Using_AI/canada-network-pulse/   # its own Git repo → GitHub: canada
 ## 12. Resume and interview outputs (fill in with real numbers in Week 6)
 
 **Draft resume bullet (AE / DE master):**
-> Built *Canada Network Pulse*, an Azure + Databricks lakehouse joining M-Lab, Ookla, ISED and StatCan data (**[N] M rows**). Modelled in dbt (staging → marts, SCD2 snapshots, incremental merge with late-data lookback, H3 geospatial conformance) with **[N] tests**, slim CI in GitHub Actions and Terraform-managed infrastructure.
+> Built *Canada Network Pulse*, an Azure + Databricks lakehouse joining M-Lab, Ookla, ISED and StatCan data (**[N] M rows**). Modelled in dbt (staging → marts, SCD2 snapshots, incremental merge with late-data lookback, point-in-polygon geospatial conformance to census subdivisions) with **[N] tests**, slim CI in GitHub Actions and Terraform-managed infrastructure.
 
 **Draft resume bullet (telecom / network analyst master):**
 > Analysed peak-hour throughput and latency KQIs for Canadian ISPs from **[N]** crowdsourced tests and compared them against official 50/10 Mbps coverage claims, finding **[finding]** in **[N]** rural census subdivisions.

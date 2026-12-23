@@ -4,6 +4,7 @@
     python -m cnp_ingest.cli mlab --start 2025-12-01 --end 2026-11-30 --dry-run
     python -m cnp_ingest.cli ised --dry-run
     python -m cnp_ingest.cli ised
+    python -m cnp_ingest.cli statcan --boundaries <boundary ZIP> --population <table ZIP> --dry-run
 
 The lake account comes from --account or the CNP_LAKE_ACCOUNT environment variable.
 """
@@ -18,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 
-from cnp_ingest import ised, mlab
+from cnp_ingest import ised, mlab, statcan
 from cnp_ingest.landing import AdlsLanding, Landing, latest_manifest
 from cnp_ingest.mlab import EmptyDayError, QueryClient
 from cnp_ingest.paths import data_path
@@ -91,6 +92,17 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         action="store_true",
         help="HEAD the file and compare with the last manifest; download and write nothing",
     )
+
+    s = sources.add_parser("statcan", help="StatCan CSD boundaries and population (local files)")
+    s.add_argument("--boundaries", type=Path, help="boundary ZIP holding lcsd000b21a_e.shp")
+    s.add_argument("--population", type=Path, help="table 17-10-0155-01 ZIP (17100155-eng.zip)")
+    s.add_argument("--account", default=os.environ.get("CNP_LAKE_ACCOUNT"), help="ADLS account")
+    s.add_argument("--force", action="store_true", help="land even if already landed (replay)")
+    s.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="hash the files and compare with earlier manifests; write nothing",
+    )
     return parser.parse_args(argv)
 
 
@@ -98,6 +110,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.source == "ised":
         return run_ised(args)
+    if args.source == "statcan":
+        return run_statcan(args)
     return run_mlab(args)
 
 
@@ -132,6 +146,51 @@ def run_ised(args: argparse.Namespace) -> int:
         print("Downloaded, but the content is identical to the last landing (same SHA-256).")
     else:
         print(f"Unchanged since the last landing (extract {result.remote.extract_date}).")
+    return 0
+
+
+def run_statcan(args: argparse.Namespace) -> int:
+    jobs = [
+        (dataset, path)
+        for dataset, path in (
+            (statcan.BOUNDARIES, args.boundaries),
+            (statcan.POPULATION, args.population),
+        )
+        if path is not None
+    ]
+    if not jobs:
+        print("Nothing to land: pass --boundaries and/or --population.", file=sys.stderr)
+        return 2
+    for _, path in jobs:
+        if not path.is_file():
+            print(f"No such file: {path}", file=sys.stderr)
+            return 2
+    if not args.account:
+        print("No lake account: pass --account or set CNP_LAKE_ACCOUNT.", file=sys.stderr)
+        return 2
+    landing = AdlsLanding(args.account)
+
+    if args.dry_run:
+        for dataset, path in jobs:
+            sha = ised.sha256_file(path)
+            if sha in statcan.landed_sha256s(landing, dataset):
+                verdict = "already landed: a run would skip it."
+            else:
+                verdict = "not landed yet: a run would land it."
+            print(f"{dataset.name}: {path.name} (SHA-256 {sha[:12]}...) {verdict}")
+        return 0
+
+    with tempfile.TemporaryDirectory(prefix="cnp-statcan-") as tmp:
+        for dataset, path in jobs:
+            result = statcan.land_file(landing, dataset, path, Path(tmp), force=args.force)
+            if result.status == "landed":
+                m = result.manifest
+                print(
+                    f"Landed {dataset.name}: {m['total_rows']:,} rows to "
+                    f"{m['files'][0]['path']}, run {m['run_id']}"
+                )
+            else:
+                print(f"{dataset.name}: {path.name} was landed before (same SHA-256); skipped.")
     return 0
 
 

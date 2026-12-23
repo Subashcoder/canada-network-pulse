@@ -209,7 +209,7 @@ Other columns (radio/antenna models, manufacturers, certification numbers, heigh
 | Landing (extractor) | HEAD + SHA-256 change detection; keep the original ZIP; strip the BOM, remove `*` from names; every column as text; **drop the 3 contact columns** (data minimization; ADR to write); quarantine invalid lines; manifest with `sha256`, `etag`, `last_modified`, original header, `rejected_rows`; stream in batches |
 | Bronze | Auto Loader, as landed |
 | Staging | types, trim and case (`Wi-Fi` → `WI-FI`), drop the 36 empty rows, key tests |
-| Intermediate / marts | licensee → operator (`dim_operator` seed: Bell Mobility + Bell Canada, Rogers + Fido, TELUS × 2, SaskTel × 2; exclude the Railway Association from consumer analysis), licence category → band (seed, cite ISED), coordinates → H3 → CSD, SCD2 snapshot (history starts with our first extract) |
+| Intermediate / marts | licensee → operator (`dim_operator` seed: Bell Mobility + Bell Canada, Rogers + Fido, TELUS × 2, SaskTel × 2; exclude the Railway Association from consumer analysis), licence category → band (seed, cite ISED), coordinates → CSD (point-in-polygon, ADR-0003), SCD2 snapshot (history starts with our first extract) |
 
 ### Still to profile (in Databricks SQL on bronze, Week 2)
 
@@ -249,15 +249,45 @@ Other columns (radio/antenna models, manufacturers, certification numbers, heigh
 
 ---
 
-## 5. Statistics Canada: 2021 Census geography
+## 5. Statistics Canada: 2021 Census geography (static; manual download)
 
 | | |
 |---|---|
-| **What** | Census subdivision (CSD) cartographic boundary file + population and dwelling counts by CSD |
-| **Where** | StatCan "2021 Census – Boundary files" page (CSD, cartographic) and the population/dwelling counts table by CSD |
-| **Processing** | GeoPandas → reproject to WGS84 (EPSG:4326) → WKT → Parquet. Polyfill to H3 res 7 in dbt (`int_geo__csd_h3`). |
+| **What** | (1) CSD cartographic boundary file `lcsd000b21a_e` (2021, shapefile, English). (2) Table **17-10-0155-01** *Population estimates, July 1, by census subdivision, 2021 boundaries*, 2001–2025, annual. The table replaces 17-10-0142 (its note 7). |
+| **Where** | StatCan's 2021 Census boundary files page (CSD, cartographic, shapefile) and the table's page (download the full table as CSV). Reference guide 92-160-G describes the boundary file. |
+| **Access** | StatCan's pages block scripted downloads, so both ZIPs are downloaded by hand and landed from a local device: `python -m cnp_ingest.cli statcan --boundaries <ZIP> --population <ZIP>`. `_source_uri` is `local-upload:<file name>`; the manifest records the SHA-256, size, file time and original name, never the local path. |
 | **Licence** | Statistics Canada Open Licence |
-| **Landing path** | `landing/statcan/csd_boundaries/`, `landing/statcan/csd_population/` |
+| **Landing path** | `statcan/csd_boundaries/census_year=2021/`, `statcan/csd_population/ref_end_year=YYYY/` (one partition per release, named by its latest year), plus `…_archive/` with each original ZIP |
+| **Processing** | Landing: shapefile → Parquet as published (WKB, EPSG:3347, invalid shapes included; names lowercased, geometry column `geometry`); population every row, year and column as text. Silver: `make_valid`, point-in-polygon matching (ADR-0003), no simplification; population from the newest partition, `..` → NULL (never 0); density = population ÷ `LANDAREA`. |
+
+### Profile: boundary file (probed 2026-12-22)
+
+| Check | Result |
+|---|---|
+| File | ZIP 155,981,521 bytes; members `.shp` (314,292,720 bytes), `.shx`, `.dbf`, `.prj`, `.xml` |
+| Rows and key | 5,161 CSDs; `CSDUID` (7 chars) and `DGUID` (21) unique, no nulls; `DGUID` = `2021A0005` + `CSDUID` |
+| Fields | `CSDUID`, `DGUID`, `CSDNAME`, `CSDTYPE`, `LANDAREA` (km², land only), `PRUID`; UTF-8 names (accents read correctly) |
+| CRS | EPSG:3347, NAD83 / Statistics Canada Lambert (metres) |
+| Shapes | 4,078 Polygon + 1,083 MultiPolygon; 19,580,418 vertices (median 280; largest Qikiqtaaluk 3,545,024) |
+| Invalid | 54, all ring self-intersection (Sask. 23, Ont. 7, Man. 7, Que. 6, B.C. 5, Alta. 3, Nvt. 2, P.E.I. 1). `make_valid` fixes all; area change +0.000000% |
+| `LANDAREA` | total 8,788,703 km²; min 0.0034 km²; no zeros |
+| Simplification | fails the pass mark at 25, 50, 100 and 250 m (worst CSD 13.153% area change at 25 m), so none is used (ADR-0003) |
+| Landed size | Parquet 257.9 MB (local parse, 4 s) |
+
+### Profile: population table 17-10-0155-01 (probed 2026-12-22)
+
+| Check | Result |
+|---|---|
+| File | ZIP with `17100155.csv` (16,725,685 bytes; UTF-8 BOM, LF, every field quoted) and `17100155_MetaData.csv` |
+| Header | `REF_DATE, GEO, DGUID, UOM, UOM_ID, SCALAR_FACTOR, SCALAR_ID, VECTOR, COORDINATE, VALUE, STATUS, SYMBOL, TERMINATED, DECIMALS` |
+| Rows | 130,025 = 5,201 geographies × 25 years (2001–2025) |
+| Match to boundaries | 5,161 CSDs × 25 = 129,025 rows, joined on `DGUID`; 0 CSDs missing, 0 duplicates. The other 1,000 rows are 40 aggregate geographies (Canada, provinces/territories, CSD size groups per note 5) |
+| `..` | "not available for a specific reference period" (symbol legend). 816 rows, every one with an empty `VALUE`; no `..` row has a value |
+| Empty CSD values | 780 rows: 41 CSDs per year in 2001–2018, 6 per year in 2019–2025. The 6 have no estimate in any year: Region 1–6, Unorganized (N.W.T., `CSDTYPE` NO) |
+| 2025 | CSD total 41,650,504; 271 CSDs at 0 (real zeros, keep them); max 3,271,830 |
+| Revisions (note 4) | final intercensal to 2020, final postcensal 2021, updated postcensal 2022–2024, **preliminary** postcensal 2025: each release revises earlier years |
+
+Still to check in bronze/staging: CSD rows add up to the province rows (dbt test); how many CSDs are smaller than one H3 res 7 cell (~5.16 km²); how many test and site points match no CSD.
 
 ---
 

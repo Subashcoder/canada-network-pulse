@@ -74,7 +74,7 @@ Read these before doing anything:
   - YAML per folder: `_<source>__sources.yml`, `_<folder>__models.yml`
 - **dbt tests:** every model has a primary key test (`unique` + `not_null`); every fact FK has a `relationships` test; `mart_*` models and `fct_speed_test` have enforced contracts.
 - **Time:** timestamps are stored in UTC; local time is derived in `int_` models via the `province_timezones` seed.
-- **Geography:** the shared grain is the 2021 census subdivision (CSD); H3 resolution 7 is the join key (`h3_longlatash3`, `h3_polyfillash3`).
+- **Geography:** the shared grain is the 2021 census subdivision (CSD); points are matched to CSD polygons (point-in-polygon, ADR-0003); H3 is for display only.
 - **SQL style:** follow `.sqlfluff` (lowercase keywords, trailing commas, explicit column lists).
 
 ## Commands (fill in as they're created)
@@ -93,6 +93,7 @@ terraform plan                      # after apply: expect "No changes" (drift ch
 # ingestion
 python -m cnp_ingest.cli mlab --start 2025-12-01 --end 2025-12-31
 python -m cnp_ingest.cli ised --dry-run       # then without --dry-run; lands only if changed
+python -m cnp_ingest.cli statcan --boundaries "<boundary ZIP>" --population "<table ZIP>" --dry-run   # needs: pip install -e "ingestion[geo]"
 pytest ingestion/tests
 
 # databricks
